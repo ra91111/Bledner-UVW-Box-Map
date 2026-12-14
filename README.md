@@ -1,9 +1,5 @@
 # UVW Box Map
 
-![UVW Box Map — projection workflow](assets/featured.png)
-
-![Version 1.0.65](https://img.shields.io/badge/version-1.0.65-orange) ![License GPL-3.0-or-later](https://img.shields.io/badge/license-GPL--3.0--or--later-blue)
-
 A modifier-based UV projection workflow for Blender, inspired by traditional UVW mapping tools for environment art and hard-surface modeling.
 
 **Version:** 1.0.65 · **Maintainer:** Peter Gatchev · **Target:** Blender 5.2 and newer (runtime compatibility must be verified).
@@ -19,7 +15,7 @@ A modifier-based UV projection workflow for Blender, inspired by traditional UVW
 
 ## Installation
 
-Download `uvw_box_map-1.0.65.zip` from the repository’s Releases page (not GitHub’s automatically generated source archive). In Blender, open Preferences > Add-ons > Install from Disk and select the ZIP. Select an object in Object Mode, add UVW Box Map from Add Modifier > Edit (or the main Add Modifier menu on builds without an Edit category) and use the UVW Box Map — Tools panel in Modifier Properties. The optional N-panel is disabled by default.
+Download the extension ZIP from Releases. In Blender, open Preferences > Add-ons > Install from Disk and select the ZIP. Select an object in Object Mode, add UVW Box Map from Add Modifier > Edit (or the main Add Modifier menu on builds without an Edit category) and use the UVW Box Map — Tools panel in Modifier Properties. The optional N-panel is disabled by default.
 
 Existing scenes: save a backup first; use Repair / Upgrade UVW Modifier only when the panel requests it. Turn checker preview off before baking.
 
@@ -33,7 +29,7 @@ Adaptive Pipe requires supported continuous quad rings or a supported beveled sp
 
 ## Development and validation
 
-See [CHANGELOG.md](CHANGELOG.md) and [README.txt](uvw_box_map/README.txt) for history and detailed feature notes. The GitHub source distribution includes standalone algorithm tests. Blender is required for runtime checks; from the source repository root:
+See `CHANGELOG.md` and `README.txt` for history and detailed feature notes. The GitHub source distribution includes standalone algorithm tests. Blender is required for runtime checks; from the source repository root:
 
 ```sh
 python -m unittest discover -s tests -v
@@ -42,7 +38,3 @@ blender --command extension build --source-dir uvw_box_map
 ```
 
 Code is GPL-3.0-or-later; bundled checker asset is CC0 (see `LICENSE.txt` and `ASSET_LICENSE.txt` in the extension directory). No external services or paid dependencies are required. The extension reads the bundled checker texture from its installation folder.
-
-## Promotional assets
-
-The repository includes AI-generated promotional artwork in `assets/` for the listing, README and GitHub social preview. These graphics illustrate the workflow rather than showing an exact viewport capture. They are separate from the installable extension; the bundled checker asset license applies only to the checker.

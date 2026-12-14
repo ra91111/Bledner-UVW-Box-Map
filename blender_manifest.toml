@@ -1,0 +1,13 @@
+schema_version = "1.0.0"
+id = "uvw_box_map"
+version = "1.0.65"
+name = "UVW Box Map"
+tagline = "Box, plane, sphere, cylinder and pipe UV projection"
+maintainer = "Peter Gatchev"
+type = "add-on"
+tags = ["UV"]
+blender_version_min = "5.2.0"
+license = ["SPDX:GPL-3.0-or-later"]
+
+[permissions]
+files = "Load the bundled UV checker image from the extension directory"
