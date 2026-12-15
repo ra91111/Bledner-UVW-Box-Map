@@ -1,7 +1,11 @@
-UVW Box Map 1.0.71 — Submission audit and optimization
+UVW Box Map 1.0.73 — Submission release candidate
 ==================================================
-Maintainer: Peter Gatchev. Target minimum: Blender 5.2.0.
+Maintainer: Peter Gatchev. Target minimum: Blender 4.5.0. 1.0.72 verified on Blender 4.5.16 / 5.2.5 / 5.3.1; 1.0.73 runtime tests pending.
 See CHANGELOG.md and ASSET_LICENSE.txt.
+1.0.73: Automatic routing removed. Use Route Topology Seams manually.
+Live seam overlay CPU work is deferred; refresh with the overlay refresh button.
+Clean Orphaned Normal Sources is available under Mesh Normals.
+Historical notes below describe behavior of earlier versions.
 
 UVW Box Map 1.0.45 — collapsed advanced seam settings
 Existing modifiers: use Repair / Upgrade UVW Modifier in Object Mode. Expand Advanced Seam Settings to access the unchanged seam controls.

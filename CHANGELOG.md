@@ -1,5 +1,26 @@
 # Changelog
 
+## 1.0.73 — Submission and safety update
+
+- Remove automatic topology-routing scene writes and persistent polling. Use the existing undoable Route Topology Seams action after geometry or rotation changes. Live UV projection and evaluated seam visualization remain available.
+- Defer evaluated mesh extraction and CPU seam calculations outside the viewport draw callback, through a bounded, on-demand read-only timer queue. GPU batch creation remains in draw context.
+- Add explicit seam overlay refresh and clear pending work on invalidation/unregister.
+- Add confirmed, undoable cleanup for local ownerless UVW normal-source helpers; skip referenced, linked and fake-user objects.
+- Preserve the 4.5 minimum, node graph revision, vertex group masks, multiple modifiers and native UI.
+- Update documentation, standalone tests, compatibility smoke test and publication assets.
+- 1.0.73 requires fresh Blender runtime and interactive testing; 1.0.72 passed all three tested Blender versions.
+
+## 1.0.72 — Blender 4.5 compatibility
+
+- Add shared legacy ID-property / modern RNA modifier input adapter.
+- Bind the entire add-on UI to version-appropriate per-modifier inputs.
+- Preserve legacy vector storage and numeric types, and tag changed legacy inputs for reevaluation.
+- Lower manifest minimum to Blender 4.5.0 for compatibility testing.
+- Keep checker preview removal accessible if the last mapping modifier is removed.
+- Keep the existing projection graph revision, multi-instance support and native modifier stack.
+- Add twelve standalone tests and a Blender compatibility/checker smoke test. 45 standalone tests passed.
+- Previous 1.0.71 passed official validation and two smoke tests on Blender 5.3.1; 1.0.72 subsequently passed all five automated checks on Windows Blender 4.5.16 LTS, 5.2.5 LTS and 5.3.1 (user-provided reports).
+
 ## 1.0.71 — Audit follow-up
 
 - Cache empty, missing-layer and failed seam overlay evaluations until invalidated.

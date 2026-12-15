@@ -1,11 +1,11 @@
 schema_version = "1.0.0"
 id = "uvw_box_map"
-version = "1.0.71"
+version = "1.0.73"
 name = "UVW Box Map"
 tagline = "Box, plane, sphere, cylinder and pipe UV projection"
 maintainer = "Peter Gatchev"
 type = "add-on"
 copyright = ["2026 Peter Gatchev"]
 tags = ["UV"]
-blender_version_min = "5.2.0"
+blender_version_min = "4.5.0"
 license = ["SPDX:GPL-3.0-or-later"]
