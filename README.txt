@@ -1,4 +1,4 @@
-UVW Box Map 1.0.65 — Improved distance snapping
+UVW Box Map 1.0.71 — Submission audit and optimization
 ==================================================
 Maintainer: Peter Gatchev. Target minimum: Blender 5.2.0.
 See CHANGELOG.md and ASSET_LICENSE.txt.
@@ -109,3 +109,18 @@ texel density and allowing coordinates outside the 0–1 tile. It does not fix
 self-overlap inside a single island. Flip X/Y preserve the individual centers.
 Reset Orientation before changing the split threshold or recomputing from the
 original projection. Settings are per object and applied on button click.
+
+
+
+## Multiple UVW Box Map modifiers (1.0.69)
+
+Click the **+** button beside the modifier selector in Settings & Tools to add another instance. Select each modifier from the dropdown, then set its projection, UV map, transform and vertex group. The viewport gizmo follows the selected instance (enable Show Box Gizmo for that instance). On the same UV map, the lower enabled modifier wins on overlapping faces; use non-overlapping groups to preserve earlier projections. An unmasked later modifier overwrites the entire UV map.
+
+If a native duplicated modifier shares helper attributes, select it and click **Make UVW Instance Independent** before routing, rebuilding pipe coordinates, or transforming islands. Existing modifiers can be upgraded without changing their legacy attribute names. Live topology routing is paused with multiple UVW modifiers; use manual routing. Routing/island presets, checker preview and normal transfer remain object-level. Bake in stack order.
+
+## Vertex Group Mask (1.0.68)
+
+In Modifier Properties > UVW Box Map — Settings & Tools, enable Use Vertex Group, choose a mesh vertex group, and set Weight Threshold (default 0, strictly greater than threshold). Only complete faces whose vertices all pass the threshold are mapped. Invert maps the complementary faces. An invalid or empty group name selects nothing when the mask is enabled. Disable the mask to map the whole object. Existing UVs outside the selected faces are preserved; if a new UV map is created, unselected corners start at zero. Island orientation and reset are restricted to the selected faces. Fit, topology routing, checker preview and normal transfer still operate on the full object; the mask restricts UV writes, not geometry or materials. Existing modifiers: click Repair / Upgrade UVW Modifier to expose the new inputs. This release is based on 1.0.66, without the experimental custom stack.
+
+
+1.0.71 audit follow-up: Checker preview no longer synchronizes on the background timer. When the selected UV channel changes, use Refresh Checker UV Set in Settings & Tools, or toggle the checker off and on. Live seam routing remains opt-in and writes outside a separate Undo step; disable it for Undo-sensitive work. Empty/missing seam overlays are cached until invalidation. The first overlay rebuild still evaluates the mesh. Blender runtime validation remains pending.

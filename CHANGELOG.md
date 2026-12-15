@@ -1,5 +1,46 @@
 # Changelog
 
+## 1.0.71 — Audit follow-up
+
+- Cache empty, missing-layer and failed seam overlay evaluations until invalidated.
+- Remove automatic checker scene writes from the routing timer; explicit undoable Refresh Checker UV Set action.
+- Remove unnecessary package-local file permission and unused preference/global declaration.
+- Warn that opt-in live routing writes outside separate Undo steps; preserve existing mapping behavior and node graph revision.
+- Blender runtime tests and official validation remain required.
+
+## 1.0.70 — Submission audit and optimization
+
+- Bulk complete-face vertex group masking, preserving threshold and invert behavior.
+- Reuse socket lookup tables within modifier conflict checks, routing fingerprints and UI drawing.
+- Avoid computing a routing fingerprint after manual routing when live routing is disabled; throttle settled live routing checks to once per second.
+- Checker synchronization no longer changes native active modifier selection and tolerates missing UV Map inputs.
+- Avoid redundant visibility assignments after seam capture; add copyright metadata.
+- Retain projection graph revision 32 and native modifier interface; no changes to other add-ons.
+- Standalone tests expanded; Blender runtime and official validation remain required.
+
+## 1.0.69
+
+- Add multiple UVW Box Map modifiers to the same object. The Settings & Tools selector and its + button target individual modifiers; native modifier selection is used when available.
+- Separate projection transforms, UV channels, vertex-group masks and generated pipe, seam and island attributes. New modifiers share the node graph, not the helper attribute names.
+- Native duplicates that share helper attributes can be separated using Make UVW Instance Independent, which copies existing helper data before editing.
+- Manual seam routing and island transforms can work after earlier UVW-only modifiers; other enabled preceding modifiers still require the existing stack-order checks. Live routing is paused in multi-UVW stacks. Routing and island operator presets remain object-level.
+- Existing modifiers retain their legacy attribute names when upgraded. Projection revision 32. Native modifier UI and Modifier List remain unchanged.
+- Added eight standalone selection/namespace regression tests and an unexecuted Blender multi-instance smoke test.
+
+## 1.0.68
+
+- Based on 1.0.66; no custom stack override.
+- Optional vertex group mask with whole-face selection, weight threshold and invert.
+- Existing UVs outside the mask are preserved in all projection modes.
+- Island orientation and reset restrict writes to masked faces.
+- Upgrade existing UVW modifiers to projection revision 31 while retaining settings.
+
+## 1.0.66
+
+- Unified projection transform and UV map inputs, advanced seam settings and existing tools in the Settings & Tools panel. The fields edit the original modifier RNA values directly.
+- Set a high panel order to request placement after the modifier stack. The native modifier can be collapsed while using the combined panel. Native modifier UI and Modifier List remain unchanged.
+- No Geometry Nodes revision change or scene migration. Blender runtime placement and UI behavior still require verification.
+
 ## 1.0.65
 
 - Register UVW Box Map in Blender’s native Add Modifier > Edit category, using the UV Project icon. Fall back to the root Add Modifier menu when the category is unavailable. Menu callbacks are removed on unregister.

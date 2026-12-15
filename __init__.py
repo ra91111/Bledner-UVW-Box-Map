@@ -7,6 +7,7 @@ import gpu
 import math
 import time
 import zlib
+import uuid
 import numpy as np
 from .live_seams import seam_edges
 from mathutils import Vector, Euler, Matrix
@@ -16,7 +17,7 @@ from .pipe_mapping import tube_coordinates
 
 ADDON_ID = __package__ or __name__
 MARKER = 'uvw_box_map_v1'
-PROJECTION_REVISION = 30
+PROJECTION_REVISION = 32
 ROUTE_ATTRIBUTE = "uvw_box_routed_axis_v1"
 ROUTE_CAPTURE = "uvw_box_capture_axis_v1"
 from .loop_routing import route, sharp_chart_offsets, marked_chart_axes
@@ -29,6 +30,14 @@ SEAM_ITEMS += [("BALANCED","Balanced Seam","Prefer inside bends while avoiding h
 SEAM_DIRECTIONS = {"NX":(-1,0,0),"PX":(1,0,0),"NY":(0,-1,0),"PY":(0,1,0),"NZ":(0,0,-1),"PZ":(0,0,1)}
 PIPE_STATUS = "uvw_pipe_fallback_reason"
 PIPE_FIT_ATTRIBUTE = "uvw_pipe_normalized_coordinates_v1"
+# Hidden string inputs keep helper attributes local to each modifier instance,
+# while retaining a shared Geometry Nodes graph and legacy defaults.
+ATTRIBUTE_INPUTS = {
+    ROUTE_ATTRIBUTE: 'Instance Routing Attribute', SHARP_OFFSET: 'Instance Sharp Attribute',
+    PIPE_ATTRIBUTE: 'Instance Pipe Attribute', PIPE_FIT_ATTRIBUTE: 'Instance Pipe Fit Attribute',
+    island_tools.ATTRS[0]: 'Instance Island U Attribute', island_tools.ATTRS[1]: 'Instance Island V Attribute',
+}
+
 _handle = None
 _seam_cache = {}
 _guide_cache = {}
@@ -79,7 +88,6 @@ def redraw(self=None, context=None):
 
 class UVWPreferences(bpy.types.AddonPreferences):
     bl_idname = ADDON_ID
-    checker_preview_enabled: bpy.props.BoolProperty(name='Enable Checker Preview', description='Show the UV checker preview controls in the modifier tools', default=False, update=redraw)
     show_sidebar: bpy.props.BoolProperty(name='Show N-panel', default=False, update=redraw)
     start_at_corner: bpy.props.BoolProperty(name='Start Projection at Object Corner', description='Place new mesh projections at the minimum local bounds corner, preserving the default size', default=True)
     corner_snap: bpy.props.BoolProperty(name='Corner Snap Handles', default=False, update=redraw)
@@ -144,6 +152,11 @@ def build_group(g):
     interface('Offset','NodeSocketVector',(0,0,0), subtype='TRANSLATION')
     interface('Rotation','NodeSocketVector',(0,0,0), subtype='EULER')
     interface('UV Map','NodeSocketString','UVMap')
+    mask_panel = g.interface.new_panel('Vertex Group Mask', description='Restrict UV projection to complete faces in a vertex group', default_closed=True)
+    interface('Use Vertex Group','NodeSocketBool',False,parent=mask_panel)
+    interface('Vertex Group','NodeSocketString','',parent=mask_panel,description='Mesh vertex group name')
+    interface('Weight Threshold','NodeSocketFloat',0.0,min_value=0.0,max_value=1.0,parent=mask_panel,description='All vertices of a face must have weight strictly above this threshold')
+    interface('Invert Vertex Group','NodeSocketBool',False,parent=mask_panel,description='Map the complement of the selected faces')
     advanced = g.interface.new_panel('Advanced Seam Settings', description='Optional box projection seam and topology controls', default_closed=True)
     interface('Seam Reduction','NodeSocketInt',2,min_value=0,max_value=8,description='Average neighboring face directions to reduce projection switching. 0 = classic box mapping; higher values can increase stretching.',parent=advanced)
     interface('Box Axis Preference','NodeSocketVector',(1,1,1),min_value=0.1,max_value=4.0,description='Favor projection along selected local normal axes to reduce island changes; 1,1,1 is neutral. Higher weights may increase stretching.',parent=advanced)
@@ -182,6 +195,8 @@ def build_group(g):
     interface('Curve Circumference','NodeSocketFloat',1.0,min_value=0.00001).hide_in_modifier=True
     interface('Curve UV Source','NodeSocketString','UVMap').hide_in_modifier=True
     interface('Swap Curve UV Axes','NodeSocketBool',False).hide_in_modifier=True
+    for base, name in ATTRIBUTE_INPUTS.items():
+        interface(name, 'NodeSocketString', base).hide_in_modifier=True
     add_gizmo_inputs(g)
     g.interface.new_socket(name='Geometry',in_out='OUTPUT',socket_type='NodeSocketGeometry')
     columns = {}
@@ -410,7 +425,7 @@ def build_group(g):
     face_labels.data_type='FLOAT_VECTOR'; face_labels.domain='FACE'
     put(face_labels.inputs['Value'],final_labels.outputs[0])
     routed=node('GeometryNodeInputNamedAttribute',34,'Cached routed face axes'); routed.data_type='FLOAT_VECTOR'
-    put(routed.inputs['Name'],ROUTE_ATTRIBUTE)
+    put(routed.inputs['Name'],inp.outputs[ATTRIBUTE_INPUTS[ROUTE_ATTRIBUTE]])
     use_route=math('MULTIPLY',inp.outputs['Use Routed Seams'],routed.outputs['Exists'],34)
     route_gate=node('GeometryNodeSwitch',35,'Use routed seams'); route_gate.input_type='VECTOR'
     put(route_gate.inputs['Switch'],use_route); put(route_gate.inputs['False'],face_labels.outputs['Value']); put(route_gate.inputs['True'],routed.outputs['Attribute'])
@@ -437,7 +452,7 @@ def build_group(g):
     latitude=math('ADD',math('DIVIDE',math('ARCTAN2',z,radial,15),3.141592653589793,16),.5,17)
     box_u=math('ADD',u,.5,11); box_v=math('ADD',v,.5,11)
     sharp_offset=node('GeometryNodeInputNamedAttribute',37,'Sharp seam chart offset'); sharp_offset.data_type='FLOAT'
-    put(sharp_offset.inputs['Name'],SHARP_OFFSET)
+    put(sharp_offset.inputs['Name'],inp.outputs[ATTRIBUTE_INPUTS[SHARP_OFFSET]])
     sharp_u=node('GeometryNodeFieldOnDomain',38,'Sharp chart face offset'); sharp_u.data_type='FLOAT'; sharp_u.domain='FACE'
     put(sharp_u.inputs['Value'],sharp_offset.outputs['Attribute'])
     box_u=math('ADD',box_u,switch(use_route,0.,sharp_u.outputs['Value'],38),39)
@@ -453,7 +468,7 @@ def build_group(g):
     # Surface-following pipe UVs are stored in physical units on mesh corners.
     # A missing attribute falls back to the original cylindrical projection.
     named=node('GeometryNodeInputNamedAttribute',20,'Tube ring coordinates')
-    named.data_type='FLOAT_VECTOR'; put(named.inputs['Name'],PIPE_ATTRIBUTE)
+    named.data_type='FLOAT_VECTOR'; put(named.inputs['Name'],inp.outputs[ATTRIBUTE_INPUTS[PIPE_ATTRIBUTE]])
     tu,tv,tc=sep(named.outputs['Attribute'],21)
     rx,ry,rz=sep(inp.outputs['Rotation'],21)
     ox,oy,oz=sep(inp.outputs['Offset'],21)
@@ -469,7 +484,7 @@ def build_group(g):
     pipe_u=switch(named.outputs['Exists'],pipe_u,su,26)
     pipe_v=switch(named.outputs['Exists'],cyl_v,sv,26)
     fitted=node('GeometryNodeInputNamedAttribute',26,'Normalized pipe side bounds')
-    fitted.data_type='FLOAT_VECTOR'; put(fitted.inputs['Name'],PIPE_FIT_ATTRIBUTE)
+    fitted.data_type='FLOAT_VECTOR'; put(fitted.inputs['Name'],inp.outputs[ATTRIBUTE_INPUTS[PIPE_FIT_ATTRIBUTE]])
     fu,fv,_=sep(fitted.outputs['Attribute'],27)
     fit_u=math('MULTIPLY',inp.outputs['Constrain U'],fitted.outputs['Exists'],28)
     fit_v=math('MULTIPLY',inp.outputs['Constrain V'],fitted.outputs['Exists'],28)
@@ -512,7 +527,7 @@ def build_group(g):
     raw_u,raw_v=final_u,final_v
     oriented=[]
     for attr in island_tools.ATTRS:
-        field=node('GeometryNodeInputNamedAttribute',42); field.data_type='FLOAT_VECTOR'; put(field.inputs['Name'],attr)
+        field=node('GeometryNodeInputNamedAttribute',42); field.data_type='FLOAT_VECTOR'; put(field.inputs['Name'],inp.outputs[ATTRIBUTE_INPUTS[attr]])
         a,b,t=sep(field.outputs['Attribute'],43)
         value=math('ADD',math('ADD',math('MULTIPLY',raw_u,a,44),math('MULTIPLY',raw_v,b,44),45),t,45)
         oriented.append(switch(field.outputs['Exists'],raw_u if not oriented else raw_v,value,46))
@@ -520,6 +535,22 @@ def build_group(g):
     combine=node('ShaderNodeCombineXYZ',24); put(combine.inputs[0],final_u); put(combine.inputs[1],final_v)
     store=node('GeometryNodeStoreNamedAttribute',13); store.data_type='FLOAT2'; store.domain='CORNER'
     put(store.inputs['Geometry'],inp.outputs['Geometry']); put(store.inputs['Name'],inp.outputs['UV Map']); put(store.inputs['Value'],combine.outputs[0])
+    # Vertex group weights are point-domain float attributes. Convert the
+    # thresholded BOOLEAN field from POINT to FACE (all vertices must pass),
+    # then to CORNER for writing UVs without modifying neighboring faces.
+    weight=node('GeometryNodeInputNamedAttribute',47,'Vertex group weights'); weight.data_type='FLOAT'
+    put(weight.inputs['Name'],inp.outputs['Vertex Group'])
+    member=node('GeometryNodeFieldOnDomain',48,'Threshold at each vertex'); member.data_type='BOOLEAN'; member.domain='POINT'
+    put(member.inputs['Value'],math('GREATER_THAN',weight.outputs['Attribute'],inp.outputs['Weight Threshold'],48))
+    face_mask=node('GeometryNodeFieldOnDomain',49,'All face vertices in group'); face_mask.data_type='BOOLEAN'; face_mask.domain='FACE'
+    put(face_mask.inputs['Value'],member.outputs['Value'])
+    invert=node('FunctionNodeBooleanMath',50,'Invert complete face selection'); invert.operation='XOR'
+    put(invert.inputs[0],face_mask.outputs['Value']); put(invert.inputs[1],inp.outputs['Invert Vertex Group'])
+    valid=node('FunctionNodeBooleanMath',51,'Missing group selects nothing'); valid.operation='AND'
+    put(valid.inputs[0],invert.outputs[0]); put(valid.inputs[1],weight.outputs['Exists'])
+    mask=node('GeometryNodeSwitch',52,'Optional vertex group mask'); mask.input_type='BOOLEAN'
+    put(mask.inputs['Switch'],inp.outputs['Use Vertex Group']); put(mask.inputs['False'],True); put(mask.inputs['True'],valid.outputs[0])
+    put(store.inputs['Selection'],mask.outputs[0])
     capture=node('GeometryNodeStoreNamedAttribute',38,'Routing labels for explicit solve'); capture.data_type='FLOAT_VECTOR'; capture.domain='FACE'
     put(capture.inputs['Geometry'],inp.outputs['Geometry']); put(capture.inputs['Name'],ROUTE_CAPTURE); put(capture.inputs['Value'],face_labels.outputs['Value'])
     cg=node('GeometryNodeSwitch',39,'Capture only during routing'); cg.input_type='GEOMETRY'
@@ -538,7 +569,11 @@ def object_mode(c):
     obj = getattr(c, 'object', None)
     return bool(obj and obj.type in {'MESH','CURVE'} and obj.mode == 'OBJECT')
 
-def rebuild_pipe(obj, seam_override=None):
+def rebuild_pipe(obj, seam_override=None, m=None):
+    m=m if m is not None else get_modifier(obj)
+    if m is None: raise ValueError('Select a UVW modifier first')
+    if instance_conflict(obj,m): raise ValueError('Make UVW Instance Independent first')
+    pipe_attr=attribute_name(m,PIPE_ATTRIBUTE); fit_attr=attribute_name(m,PIPE_FIT_ATTRIBUTE)
     if obj.type == 'CURVE':
         curve = obj.data
         if curve.bevel_depth <= 0 or curve.bevel_mode != 'ROUND':
@@ -552,7 +587,6 @@ def rebuild_pipe(obj, seam_override=None):
         radius=sum(p.radius for p in points)/max(1,len(points))
         length=spline.calc_length()
         if length<=1e-8: raise ValueError('Spline length is zero.')
-        m=get_modifier(obj)
         set_input(m,'Curve Input',True)
         set_input(m,'Curve Length',length)
         set_input(m,'Curve Circumference',max(1e-5,2*math.pi*curve.bevel_depth*radius))
@@ -561,14 +595,14 @@ def rebuild_pipe(obj, seam_override=None):
     mesh = obj.data
     if mesh.users > 1:
         raise ValueError('Make the mesh single-user before generating pipe coordinates.')
-    seam = seam_override if seam_override is not None else obj.get(PIPE_SEAM,'AUTO')
+    seam = seam_override if seam_override is not None else obj.get(instance_key(m,PIPE_SEAM),obj.get(PIPE_SEAM,'AUTO') if attribute_name(m,PIPE_ATTRIBUTE)==PIPE_ATTRIBUTE else 'AUTO')
     marked = {tuple(sorted(e.vertices)) for e in mesh.edges if e.use_seam} if seam=='MARKED' else None
     coords, normalized = tube_coordinates([tuple(v.co) for v in mesh.vertices], [list(p.vertices) for p in mesh.polygons], include_normalized=True, seam_direction=SEAM_DIRECTIONS.get(seam), marked_edges=marked, seam_strategy=seam if seam in {'INSIDE','LOW_STRETCH','BALANCED'} else None)
-    for name in (PIPE_ATTRIBUTE, PIPE_FIT_ATTRIBUTE):
+    for name in (pipe_attr, fit_attr):
         attr = mesh.attributes.get(name)
         if attr and (attr.domain != 'CORNER' or attr.data_type != 'FLOAT_VECTOR'):
             raise ValueError('Reserved pipe attribute has an incompatible type: '+name)
-    for name, data in ((PIPE_ATTRIBUTE, coords),(PIPE_FIT_ATTRIBUTE, normalized)):
+    for name, data in ((pipe_attr, coords),(fit_attr, normalized)):
         attr = mesh.attributes.get(name)
         if attr is None:
             attr = mesh.attributes.new(name, 'FLOAT_VECTOR', 'CORNER')
@@ -584,23 +618,23 @@ def rebuild_pipe(obj, seam_override=None):
 def choose_pipe_or_fallback(obj, m, report):
     """Keep the modifier usable when adaptive topology is unsupported."""
     try:
-        rebuild_pipe(obj)
+        rebuild_pipe(obj,m=m)
     except ValueError as exc:
         reason=str(exc)
         # The cylindrical branch does not read stale adaptive pipe attributes.
         mode=2 if obj.type=='MESH' else 0
         set_input(m,'Projection Mode',mode)
-        obj[PIPE_STATUS]=reason
+        obj[instance_key(m,PIPE_STATUS)]=reason
         report({'INFO'}, 'Adaptive Pipe unavailable. Using '+('Cylinder' if mode==2 else 'Box')+' projection instead.')
         obj.update_tag(); redraw()
         return False
     set_input(m,'Projection Mode',3)
-    if PIPE_STATUS in obj: del obj[PIPE_STATUS]
+    if instance_key(m,PIPE_STATUS) in obj: del obj[instance_key(m,PIPE_STATUS)]
     obj.update_tag(); redraw()
     return True
 
 def draw_pipe_status(layout, obj, m):
-    reason=obj.get(PIPE_STATUS,'')
+    reason=obj.get(instance_key(m,PIPE_STATUS),'')
     if not reason or 'Projection Mode' not in sockets(m) or int(get(m,'Projection Mode'))==3: return
     box=layout.box()
     box.label(text='Adaptive Pipe unavailable',icon='INFO')
@@ -614,17 +648,138 @@ def draw_pipe_status(layout, obj, m):
     box.operator('object.uvw_projection_mode',text='Retry Adaptive Pipe',icon='FILE_REFRESH').mode='PIPE'
 
 
+def box_modifiers(obj):
+    return [m for m in obj.modifiers if is_box(m)] if obj else []
+
 def get_modifier(obj):
-    return next((m for m in obj.modifiers if is_box(m)),None) if obj else None
+    if not obj: return None
+    active=getattr(obj.modifiers,'active',None)
+    preferred=obj.get('uvw_selected_modifier','')
+    m=obj.modifiers.get(preferred) if preferred else None
+    if obj.get('uvw_manual_selection',False) and m is not None and is_box(m): return m
+    if active is not None and is_box(active): return active
+    # Do not silently choose another UVW if Blender selects a non-UVW modifier.
+    if m is not None and is_box(m): return m
+    return next(iter(box_modifiers(obj)),None)
+
+def select_modifier(obj,m):
+    if not is_box(m): raise ValueError('Choose a UVW Box Map modifier')
+    # Some UI contexts/builds may not allow setting the native active pointer.
+    # The explicit dropdown still works in that case.
+    try:
+        obj.modifiers.active=m
+        obj['uvw_manual_selection']=getattr(obj.modifiers,'active',None)!=m
+    except (AttributeError,RuntimeError,TypeError):
+        obj['uvw_manual_selection']=True
+    obj['uvw_selected_modifier']=m.name
+
+def attribute_name(m,base,available=None):
+    socket=ATTRIBUTE_INPUTS[base]
+    available=sockets(m) if available is None else available
+    return get(m,socket,available) if socket in available else base
+
+def initialize_instance(m):
+    suffix=uuid.uuid4().hex[:12]
+    for base,socket in ATTRIBUTE_INPUTS.items():
+        set_input(m,socket,base+'_'+suffix)
+
+def instance_conflict(obj,m):
+    # Native Duplicate copies hidden socket values. Do not let a helper
+    # operator write into another modifier's attribute namespace.
+    others=[v for v in box_modifiers(obj) if v!=m]
+    if not others: return False
+    available=sockets(m)
+    names={b:attribute_name(m,b,available) for b in ATTRIBUTE_INPUTS}
+    for v in others:
+        other_sockets=sockets(v)
+        if any(attribute_name(v,b,other_sockets)==name for b,name in names.items()):
+            return True
+    return False
+
+def instance_key(m,base):
+    name=attribute_name(m,PIPE_ATTRIBUTE)
+    return base if name==PIPE_ATTRIBUTE else base+'_'+name.rsplit('_',1)[-1]
+
+def route_key(obj,m):
+    return (obj.as_pointer(),m.as_pointer())
+
+def draw_instance_selector(layout,c):
+    obj=c.object; m=get_modifier(obj)
+    row=layout.row(align=True)
+    row.menu('UVW_MT_instances',text=m.name if m else 'Select UVW Box Map',icon='MOD_UVPROJECT')
+    row.operator('object.uvw_box_add',text='',icon='ADD')
+    if len(box_modifiers(obj))>1:
+        layout.label(text='Tools and gizmo target the selected modifier',icon='INFO')
+        if m and instance_conflict(obj,m):
+            layout.operator('object.uvw_independent_instance',icon='MOD_UVPROJECT')
+
+class UVW_OT_select_instance(bpy.types.Operator):
+    bl_idname='object.uvw_select_instance'; bl_label='Select UVW Modifier'; bl_options={'INTERNAL'}
+    modifier_name: bpy.props.StringProperty()
+    def execute(self,c):
+        obj=c.object; m=obj.modifiers.get(self.modifier_name) if obj else None
+        if m is None or not is_box(m): return {'CANCELLED'}
+        try: select_modifier(obj,m)
+        except (RuntimeError,AttributeError,TypeError) as e:
+            self.report({'ERROR'},str(e)); return {'CANCELLED'}
+        _seam_cache.clear(); redraw(); return {'FINISHED'}
+
+class UVW_MT_instances(bpy.types.Menu):
+    bl_idname='UVW_MT_instances'; bl_label='UVW Box Map Instances'
+    def draw(self,c):
+        active=get_modifier(c.object)
+        for m in box_modifiers(c.object):
+            self.layout.operator('object.uvw_select_instance',text=m.name,icon='CHECKMARK' if m==active else 'MOD_UVPROJECT').modifier_name=m.name
+        self.layout.separator()
+        self.layout.operator('object.uvw_box_add',text='Add UVW Box Map',icon='ADD')
+
+class UVW_OT_independent_instance(bpy.types.Operator):
+    bl_idname='object.uvw_independent_instance'; bl_label='Make UVW Instance Independent'; bl_options={'REGISTER','UNDO'}
+    bl_description='Copy shared generated UV attributes to an independent namespace for this modifier'
+    @classmethod
+    def poll(cls,c): return object_mode(c) and bool(get_modifier(c.object))
+    def execute(self,c):
+        obj=c.object; m=get_modifier(obj)
+        if m.node_group.get('uvw_projection_revision',0)!=PROJECTION_REVISION:
+            if 'FINISHED' not in bpy.ops.object.uvw_box_upgrade(): return {'CANCELLED'}
+            m=get_modifier(obj)
+        if not instance_conflict(obj,m): return {'FINISHED'}
+        if obj.type=='MESH' and obj.data.users!=1:
+            self.report({'ERROR'},'Make mesh data single-user first'); return {'CANCELLED'}
+        old={b:attribute_name(m,b) for b in ATTRIBUTE_INPUTS}
+        old_seam=obj.get(instance_key(m,PIPE_SEAM),'AUTO')
+        old_status=obj.get(instance_key(m,PIPE_STATUS),'')
+        made=[]; suffix=uuid.uuid4().hex[:12]
+        try:
+            for b,socket in ATTRIBUTE_INPUTS.items():
+                name=b+'_'+suffix
+                a=obj.data.attributes.get(old[b]) if obj.type=='MESH' else None
+                if a:
+                    if a.data_type not in {'FLOAT_VECTOR','FLOAT'}: raise ValueError('Unexpected helper attribute type')
+                    field='vector' if a.data_type=='FLOAT_VECTOR' else 'value'
+                    values=np.empty(len(a.data)*(3 if field=='vector' else 1),dtype=np.float32)
+                    a.data.foreach_get(field,values)
+                    out=obj.data.attributes.new(name,a.data_type,a.domain); made.append(out.name)
+                    out.data.foreach_set(field,values)
+                set_input(m,socket,name)
+        except Exception as e:
+            for b,socket in ATTRIBUTE_INPUTS.items(): set_input(m,socket,old[b])
+            for name in made:
+                a=obj.data.attributes.get(name)
+                if a: obj.data.attributes.remove(a)
+            self.report({'ERROR'},str(e)); return {'CANCELLED'}
+        obj[instance_key(m,PIPE_SEAM)]=old_seam
+        if old_status: obj[instance_key(m,PIPE_STATUS)]=old_status
+        obj.update_tag(); redraw(); return {'FINISHED'}
 
 def sockets(m):
     return {s.name:s.identifier for s in m.node_group.interface.items_tree if s.item_type=='SOCKET' and s.in_out=='INPUT'}
 
-def input_socket(m, name):
-    return getattr(m.properties.inputs, sockets(m)[name])
+def input_socket(m, name, available=None):
+    return getattr(m.properties.inputs, (sockets(m) if available is None else available)[name])
 
-def get(m,name):
-    return input_socket(m, name).value
+def get(m,name,available=None):
+    return input_socket(m, name, available).value
 
 def set_input(m, name, value):
     sock=input_socket(m,name)
@@ -691,7 +846,7 @@ class UVW_OT_anchor_corner(bpy.types.Operator):
 class UVW_OT_add(bpy.types.Operator):
     bl_idname='object.uvw_box_add'; bl_label='Add UVW Box Map'; bl_description='Add a non-destructive UVW box projection modifier'; bl_options={'REGISTER','UNDO'}
     @classmethod
-    def poll(cls,c): return object_mode(c) and c.object and c.object.type in {'MESH','CURVE'} and not get_modifier(c.object)
+    def poll(cls,c): return object_mode(c) and c.object and c.object.type in {'MESH','CURVE'}
     def execute(self,c):
         obj=c.object; g=None; m=None; created=False
         try:
@@ -704,11 +859,14 @@ class UVW_OT_add(bpy.types.Operator):
             add_gizmo_inputs(g)
             m=obj.modifiers.new('UVW Box Map','NODES'); m.node_group=g
             c.view_layer.update()
+            initialize_instance(m)
+            preview=checker_preview.find(obj)
+            if preview: obj.modifiers.move(len(obj.modifiers)-1,list(obj.modifiers).index(preview))
+            select_modifier(obj,m)
             set_input(m, 'UV Map', obj.data.uv_layers.active.name if obj.type=='MESH' and obj.data.uv_layers.active else 'UVMap')
             set_input(m, 'Size', (3.,3.,3.))
             set_input(m, 'Offset', offset)
             set_input(m, 'Rotation', (0.,0.,0.))
-            if PIPE_STATUS in obj: del obj[PIPE_STATUS]
             if obj.type=='CURVE':
                 choose_pipe_or_fallback(obj,m,self.report)
             obj.update_tag(); redraw()
@@ -886,9 +1044,11 @@ def draw_all_controls(l,c):
     m=get_modifier(c.object)
     if not m:
         l.operator('object.uvw_box_add'); return
+    draw_instance_selector(l,c)
     for name in ('Size','Offset','Rotation','Seam Reduction'):
         if name not in sockets(m): continue
         l.prop(input_socket(m,name),'value',text=name)
+    draw_vertex_group_controls(l,c,m)
     draw_projection_modes(l,m)
     draw_size_presets(l)
     draw_pipe_status(l,c.object,m)
@@ -999,6 +1159,12 @@ def draw_seam_controls(layout,c):
         row.operator('object.uvw_seam_overlay',text='Open Boundaries',depress=bool(obj.get(SEAM_BOUNDARY,False))).setting='BOUNDARY'
         layout.label(text='Red: evaluated UV discontinuities')
 
+def cache_seam_result(key, result):
+    if len(_seam_cache)>=8 and key not in _seam_cache:
+        _seam_cache.clear()
+    _seam_cache[key]=result
+
+
 def draw_live_seams():
     c=bpy.context
     obj=c.object
@@ -1015,9 +1181,11 @@ def draw_live_seams():
             deps=c.evaluated_depsgraph_get()
             evaluated=obj.evaluated_get(deps)
             mesh=evaluated.to_mesh(preserve_all_data_layers=True,depsgraph=deps)
-            if mesh is None or not len(mesh.loops): return
+            if mesh is None or not len(mesh.loops):
+                cache_seam_result(key,(None,None)); return
             layer=mesh.uv_layers.get(name)
-            if layer is None: return
+            if layer is None:
+                cache_seam_result(key,(None,None)); return
             n=len(mesh.loops)
             uv=np.empty(n*2,dtype=np.float32)
             layer.uv.foreach_get('vector',uv)
@@ -1028,8 +1196,7 @@ def draw_live_seams():
             mesh.polygons.foreach_get('loop_total',totals)
             ids=seam_edges(vertices,edges,totals,uv.reshape(-1,2),boundaries=bool(obj.get(SEAM_BOUNDARY,False)))
             if not len(ids):
-                if len(_seam_cache)>=8: _seam_cache.clear()
-                _seam_cache[key]=(None,None)
+                cache_seam_result(key,(None,None))
                 return
             endpoints=np.empty(len(mesh.edges)*2,dtype=np.int32)
             mesh.edges.foreach_get('vertices',endpoints)
@@ -1039,14 +1206,14 @@ def draw_live_seams():
             world=np.asarray(evaluated.matrix_world,dtype=np.float32)
             positions=positions @ world[:3,:3].T + world[:3,3]
         except (RuntimeError,ReferenceError,AttributeError,ValueError,KeyError,TypeError):
-            return
+            # Retry on the next geometry/transform update, not every redraw.
+            cache_seam_result(key,(None,None)); return
         finally:
             if evaluated is not None and mesh is not None: evaluated.to_mesh_clear()
-        if len(_seam_cache)>=8: _seam_cache.clear()
         shader=gpu.shader.from_builtin('POLYLINE_UNIFORM_COLOR')
         batch=batch_for_shader(shader,'LINES',{'pos':positions})
         cached=(shader,batch)
-        _seam_cache[key]=cached
+        cache_seam_result(key,cached)
     shader,batch=cached
     if batch is None: return
     depth=gpu.state.depth_test_get(); blend=gpu.state.blend_get()
@@ -1114,9 +1281,11 @@ class UVW_OT_projection_mode(bpy.types.Operator):
             if 'FINISHED' not in bpy.ops.object.uvw_box_upgrade(): return {'CANCELLED'}
             m=get_modifier(c.object)
         if self.mode == 'PIPE':
+            if instance_conflict(c.object,m):
+                self.report({'WARNING'},'Make UVW Instance Independent first'); return {'CANCELLED'}
             choose_pipe_or_fallback(c.object,m,self.report)
             return {'FINISHED'}
-        if PIPE_STATUS in c.object: del c.object[PIPE_STATUS]
+        if instance_key(m,PIPE_STATUS) in c.object: del c.object[instance_key(m,PIPE_STATUS)]
         set_input(m,'Projection Mode',('BOX','SPHERE','CYLINDER','PIPE','PLANE').index(self.mode))
         c.object.update_tag(); redraw(); return {'FINISHED'}
 
@@ -1184,7 +1353,10 @@ class UVW_OT_rebuild_pipe(bpy.types.Operator):
         m=get_modifier(c.object)
         if m.node_group.get('uvw_projection_revision',0)!=PROJECTION_REVISION:
             if 'FINISHED' not in bpy.ops.object.uvw_box_upgrade(): return {'CANCELLED'}
-        choose_pipe_or_fallback(c.object,get_modifier(c.object),self.report)
+        m=get_modifier(c.object)
+        if instance_conflict(c.object,m):
+            self.report({'WARNING'},'Make UVW Instance Independent first'); return {'CANCELLED'}
+        choose_pipe_or_fallback(c.object,m,self.report)
         redraw(); return {'FINISHED'}
 
 class UVW_OT_pipe_seam(bpy.types.Operator):
@@ -1199,7 +1371,7 @@ class UVW_OT_pipe_seam(bpy.types.Operator):
             rebuild_pipe(c.object, self.placement)
         except ValueError as exc:
             self.report({'WARNING'},str(exc)); return {'CANCELLED'}
-        c.object[PIPE_SEAM]=self.placement
+        c.object[instance_key(get_modifier(c.object),PIPE_SEAM)]=self.placement
         c.object.update_tag(); redraw(); return {'FINISHED'}
 
 class UVW_MT_pipe_seam(bpy.types.Menu):
@@ -1212,7 +1384,7 @@ def draw_pipe_constraints(l,c,m):
     if 'Projection Mode' not in sockets(m) or int(get(m,'Projection Mode')) != 3: return
     if not all(name in sockets(m) for name in ('Constrain U','Constrain V')): return
     row=l.row(align=True)
-    row.enabled=c.object.type=='CURVE' or bool(c.object.data.attributes.get(PIPE_FIT_ATTRIBUTE))
+    row.enabled=c.object.type=='CURVE' or bool(c.object.data.attributes.get(attribute_name(m,PIPE_FIT_ATTRIBUTE)))
     row.prop(input_socket(m,'Constrain U'),'value',text='Constrain U (X)',toggle=True)
     row.prop(input_socket(m,'Constrain V'),'value',text='Constrain V (Y)',toggle=True)
     if 'Whole Pipe U Repeats' in sockets(m):
@@ -1222,7 +1394,7 @@ def draw_pipe_constraints(l,c,m):
     if not row.enabled: l.label(text='Rebuild Pipe UVs to enable constraints',icon='INFO')
     if c.object.type=='MESH':
         box=l.box(); box.label(text='Seam Placement')
-        current=c.object.get(PIPE_SEAM,'AUTO')
+        current=c.object.get(instance_key(m,PIPE_SEAM),c.object.get(PIPE_SEAM,'AUTO') if attribute_name(m,PIPE_ATTRIBUTE)==PIPE_ATTRIBUTE else 'AUTO')
         box.menu('UVW_MT_pipe_seam',text=dict((a,b) for a,b,_ in SEAM_ITEMS).get(current,'Automatic'))
         box.label(text='Directions use object-local axes')
         if current=='INSIDE': box.label(text='Prefers concave side of bends')
@@ -1254,7 +1426,7 @@ class UVWRouteSettings(bpy.types.PropertyGroup):
     island_threshold: bpy.props.FloatProperty(name='Corner Threshold',default=math.pi/4,min=math.radians(1),max=math.radians(89),subtype='ANGLE')
     island_pack: bpy.props.BoolProperty(name='Prevent Overlap',default=True,description='Arrange resulting islands in separate strips without changing UV scale; may extend beyond the 0–1 tile')
     island_padding: bpy.props.FloatProperty(name='Island Gap',default=.02,min=.0001,max=10,precision=4)
-    live: bpy.props.BoolProperty(name='Live Routed Seams',default=False,description='Automatically reroute the active object after edits settle')
+    live: bpy.props.BoolProperty(name='Live Routed Seams',default=False,description='Automatically reroute the active object after edits settle; writes are not separate undo steps')
     strength: bpy.props.FloatProperty(name='Loop Preference',default=1.5,min=0,max=8)
     floor: bpy.props.FloatProperty(name='Stretch Floor',default=.25,min=.05,max=.57)
     rounds: bpy.props.IntProperty(name='Routing Passes',default=4,min=1,max=12)
@@ -1278,7 +1450,8 @@ def routing_blocker(obj, m):
         return 'Enable UVW in the viewport'
     if obj.data.users != 1:
         return 'Mesh data is shared; make it single-user'
-    if any(v.show_viewport for v in list(obj.modifiers)[:list(obj.modifiers).index(m)]):
+    if instance_conflict(obj,m): return 'Make UVW Instance Independent first'
+    if any(v.show_viewport and not is_box(v) for v in list(obj.modifiers)[:list(obj.modifiers).index(m)]):
         return 'Move UVW before other enabled modifiers'
     return ''
 
@@ -1295,9 +1468,11 @@ class UVW_OT_prepare_routing(bpy.types.Operator):
         obj=c.object; m=get_modifier(obj)
         if 'Use Routed Seams' not in sockets(m) or int(get(m,'Projection Mode'))!=0:
             self.report({'WARNING'},'Upgrade modifier and select Box mode first'); return {'CANCELLED'}
+        if instance_conflict(obj,m):
+            self.report({'WARNING'},'Make UVW Instance Independent first'); return {'CANCELLED'}
         old=list(obj.modifiers).index(m)
         try:
-            if any(v.show_viewport for v in list(obj.modifiers)[:old]):
+            if any(v.show_viewport and not is_box(v) for v in list(obj.modifiers)[:old]):
                 obj.modifiers.move(old,0)
             if obj.data.users!=1:
                 obj.data=obj.data.copy()
@@ -1318,10 +1493,11 @@ def solve_routing(c,settings,report):
     blocker=routing_blocker(obj,m)
     if blocker:
         report({'WARNING'},blocker+'. Use Prepare and Route Seams.'); return {'CANCELLED'}
-    reserved=obj.data.attributes.get(ROUTE_ATTRIBUTE)
+    route_attr=attribute_name(m,ROUTE_ATTRIBUTE); sharp_name=attribute_name(m,SHARP_OFFSET)
+    reserved=obj.data.attributes.get(route_attr)
     if reserved is not None and (reserved.domain!='FACE' or reserved.data_type!='FLOAT_VECTOR'):
         report({'ERROR'},'Reserved routing attribute has incompatible type; rename it before routing.'); return {'CANCELLED'}
-    sharp_attr=obj.data.attributes.get(SHARP_OFFSET)
+    sharp_attr=obj.data.attributes.get(sharp_name)
     if sharp_attr is not None and (sharp_attr.domain!='FACE' or sharp_attr.data_type!='FLOAT'):
         report({'ERROR'},'Reserved sharp seam attribute has incompatible type'); return {'CANCELLED'}
     if (settings.sharp_cuts or settings.marked_only) and m.node_group.get('uvw_projection_revision',0)!=PROJECTION_REVISION:
@@ -1359,18 +1535,19 @@ def solve_routing(c,settings,report):
     finally:
         if mesh is not None: evaluated.to_mesh_clear()
         set_input(m,'Capture Routing Labels',False)
-        for v,visible in later: v.show_viewport=visible
+        for v,visible in later:
+            if v.show_viewport!=visible: v.show_viewport=visible
         obj.update_tag()
-    attr=obj.data.attributes.get(ROUTE_ATTRIBUTE)
+    attr=obj.data.attributes.get(route_attr)
     if attr is not None and (attr.domain!='FACE' or attr.data_type!='FLOAT_VECTOR'):
         report({'ERROR'},'Reserved routing attribute has incompatible type; rename it before routing.'); return {'CANCELLED'}
-    if attr is None: attr=obj.data.attributes.new(ROUTE_ATTRIBUTE,'FLOAT_VECTOR','FACE')
+    if attr is None: attr=obj.data.attributes.new(route_attr,'FLOAT_VECTOR','FACE')
     values=np.eye(3,dtype=np.float32)[result].ravel()
     previous=np.empty_like(values); attr.data.foreach_get('vector',previous)
     if not np.array_equal(previous,values): attr.data.foreach_set('vector',values)
-    sharp_attr=obj.data.attributes.get(SHARP_OFFSET)
+    sharp_attr=obj.data.attributes.get(sharp_name)
     if settings.marked_only or settings.sharp_cuts or sharp_attr is not None:
-        if sharp_attr is None: sharp_attr=obj.data.attributes.new(SHARP_OFFSET,'FLOAT','FACE')
+        if sharp_attr is None: sharp_attr=obj.data.attributes.new(sharp_name,'FLOAT','FACE')
         sharp_attr.data.foreach_set('value',offsets)
     if 'Marked Only Orientation' in sockets(m): set_input(m,'Marked Only Orientation',settings.marked_only)
     set_input(m,'Use Routed Seams',True); obj.data.update(); obj.update_tag(); redraw()
@@ -1397,9 +1574,10 @@ def route_signature(obj,m,settings):
     if settings.sharp_cuts and settings.marked_sharp and not settings.marked_only:
         flags=np.empty(len(mesh.edges),dtype=np.bool_); mesh.edges.foreach_get('use_edge_sharp',flags); crc=zlib.crc32(flags,crc)
     params=[]
-    for name in sockets(m):
+    available=sockets(m)
+    for name in available:
         if name in {'Geometry','Use Routed Seams','Capture Routing Labels','Marked Only Orientation','Show Box Gizmo','Gizmo Mode','UV Map'}: continue
-        value=get(m,name)
+        value=get(m,name,available)
         if isinstance(value,(bool,int,float,str)): params.append((name,value))
         else:
             try: params.append((name,tuple(value)))
@@ -1414,13 +1592,15 @@ def live_route_tick():
         if window is None: return .5
         with bpy.context.temp_override(window=window):
             c=bpy.context; obj=c.object
-            if obj and obj.type in {'MESH','CURVE'} and obj.mode=='OBJECT':
-                sync_checker(obj)
             if not obj or obj.type!='MESH' or not object_mode(c): return 1.0
             settings=obj.uvw_route_settings
+            m=get_modifier(obj)
+            if not m: return 1.0
+            key=route_key(obj,m)
             if not settings.live:
-                _route_state.pop(obj.as_pointer(),None); return 1.0
-            m=get_modifier(obj); key=obj.as_pointer()
+                _route_state.pop(key,None); return 1.0
+            if len(box_modifiers(obj))>1:
+                _route_status[key]='Live paused: use manual routing with multiple UVW modifiers'; return 1.0
             if not m or 'Use Routed Seams' not in sockets(m) or int(get(m,'Projection Mode'))!=0: return .5
             if len(obj.data.polygons)>settings.max_faces:
                 _route_status[key]='Live paused: face limit exceeded'; return .5
@@ -1434,7 +1614,8 @@ def live_route_tick():
             if previous is None or previous[0]!=sig:
                 if len(_route_state)>32: _route_state.clear(); _route_status.clear()
                 _route_state[key]=(sig,now,False); _route_status[key]='Waiting for edits to settle'; return .35
-            if previous[2] or now-previous[1]<settings.delay: return .35
+            if previous[2]: return 1.0
+            if now-previous[1]<settings.delay: return .35
             _route_state[key]=(sig,now,True)
             def report(level,message): _route_status[key]=message
             solve_routing(c,settings,report)
@@ -1452,16 +1633,59 @@ class UVW_OT_route_loops(bpy.types.Operator):
     def execute(self,c):
         settings=c.object.uvw_route_settings
         result=solve_routing(c,settings,self.report)
-        if result=={'FINISHED'}:
-            _route_state[c.object.as_pointer()]=(route_signature(c.object,get_modifier(c.object),settings),time.monotonic(),True)
+        if result=={'FINISHED'} and settings.live and len(box_modifiers(c.object))==1:
+            if len(_route_state)>=32: _route_state.clear(); _route_status.clear()
+            m=get_modifier(c.object)
+            _route_state[route_key(c.object,m)]=(route_signature(c.object,m,settings),time.monotonic(),True)
         return result
 
+def draw_vertex_group_controls(layout,c,m):
+    if c.object.type!='MESH': return
+    box=layout.box(); box.label(text='Vertex Group Mask',icon='GROUP_VERTEX')
+    if 'Use Vertex Group' not in sockets(m):
+        box.operator('object.uvw_box_upgrade',text='Upgrade to Enable Vertex Groups',icon='FILE_REFRESH')
+        return
+    box.prop(input_socket(m,'Use Vertex Group'),'value',text='Use Vertex Group')
+    if not get(m,'Use Vertex Group'): return
+    box.prop_search(input_socket(m,'Vertex Group'),'value',c.object,'vertex_groups',text='Group')
+    box.prop(input_socket(m,'Weight Threshold'),'value',text='Weight Threshold')
+    box.prop(input_socket(m,'Invert Vertex Group'),'value',text='Invert')
+    if c.object.vertex_groups.get(get(m,'Vertex Group')) is None:
+        box.label(text='Choose an existing vertex group',icon='ERROR')
+    else:
+        box.label(text='Only complete faces are mapped',icon='INFO')
+    if c.object.data.uv_layers.get(get(m,'UV Map')) is None:
+        box.label(text='New UV map: other faces start at zero',icon='INFO')
+
+
+def draw_modifier_inputs(layout,m):
+    # Use the same RNA inputs as the native Geometry Nodes modifier, not copies.
+    available=sockets(m)
+    box=layout.box()
+    box.label(text='Projection Transform')
+    for name in ('Size','Offset','Rotation','UV Map'):
+        if name in available:
+            box.prop(input_socket(m,name,available),'value',text=name)
+    # Reuse the group interface to keep the advanced controls in sync with
+    # the native modifier without reconstructing the geometry node graph.
+    advanced=[item for item in m.node_group.interface.items_tree
+              if item.item_type=='SOCKET' and item.in_out=='INPUT'
+              and item.parent and item.parent.name=='Advanced Seam Settings'
+              and not item.hide_in_modifier]
+    if advanced:
+        header,body=layout.panel('UVW_BOX_MAP_advanced_inputs',default_closed=True)
+        header.label(text='Advanced Seam Settings')
+        if body is not None:
+            for item in advanced:
+                body.prop(input_socket(m,item.name,available),'value',text=item.name)
+
 class UVW_PT_modifier_tools(bpy.types.Panel):
-    bl_label='UVW Box Map — Tools'
+    bl_label='UVW Box Map — Settings & Tools'
     bl_idname='PROPERTIES_PT_uvw_box_tools'
     bl_space_type='PROPERTIES'
     bl_region_type='WINDOW'
     bl_context='modifier'
+    bl_order=1000
     @classmethod
     def poll(cls,c):
         return bool(c.object and c.object.type in {'MESH','CURVE'} and get_modifier(c.object))
@@ -1472,6 +1696,9 @@ class UVW_PT_modifier_tools(bpy.types.Panel):
         l.operator_context='EXEC_DEFAULT'
         if not object_mode(c):
             l.label(text='Return to Object Mode to edit mapping',icon='INFO')
+        draw_instance_selector(l,c)
+        draw_modifier_inputs(l,m)
+        draw_vertex_group_controls(l,c,m)
         draw_projection_modes(l,m)
         draw_size_presets(l)
         if c.object.type=='MESH' and any(v.type=='SUBSURF' for v in c.object.modifiers) and int(get(m,'Projection Mode'))==0:
@@ -1487,7 +1714,8 @@ class UVW_PT_modifier_tools(bpy.types.Panel):
             else:
                 box.operator('object.uvw_route_loops',icon='MOD_EDGESPLIT')
             box.prop(input_socket(m,'Use Routed Seams'),'value',text='Use Routed Seams')
-            box.prop(settings,'live')
+            row=box.row(); row.enabled=len(box_modifiers(c.object))==1; row.prop(settings,'live')
+            if len(box_modifiers(c.object))>1: box.label(text='Manual routing in multi-modifier stacks',icon='INFO')
             box.prop(settings,'marked_only')
             if settings.marked_only:
                 box.label(text='Only marked UV seam regions; may overlap',icon='INFO')
@@ -1504,7 +1732,8 @@ class UVW_PT_modifier_tools(bpy.types.Panel):
                 for name in ('rounds','length_weight','distortion_weight','junction_weight','strip_limit','sharp_preference','delay','max_faces'):
                     box.prop(settings,name)
             if settings.live:
-                box.label(text=_route_status.get(c.object.as_pointer(),'Live routing: active object only'),icon='INFO')
+                box.label(text=_route_status.get(route_key(c.object,m),'Live routing: active object only'),icon='INFO')
+                box.label(text='Automatic writes are not separate Undo steps',icon='ERROR')
             elif get(m,'Use Routed Seams'): box.label(text='Reroute after geometry or rotation changes')
         draw_pipe_status(l,c.object,m)
         if 'Projection Mode' in sockets(m) and int(get(m,'Projection Mode'))==3:
@@ -1514,7 +1743,7 @@ class UVW_PT_modifier_tools(bpy.types.Panel):
             if c.object.type=='CURVE':
                 l.label(text='Rebuild after editing spline length or depth')
                 if 'Swap Curve UV Axes' in sockets(m): l.prop(input_socket(m,'Swap Curve UV Axes'),'value',text='Swap Curve UV Axes')
-            elif not c.object.data.attributes.get(PIPE_ATTRIBUTE):
+            elif not c.object.data.attributes.get(attribute_name(m,PIPE_ATTRIBUTE)):
                 l.label(text='Rebuild required for curved pipe UVs',icon='ERROR')
         row=l.row(align=True)
         row.menu('UVW_MT_uv_sets',text=get(m,'UV Map') or 'Select UV Set',icon='GROUP_UVS')
@@ -1542,17 +1771,19 @@ class UVW_OT_upgrade(bpy.types.Operator):
         if old.get('uvw_projection_revision',0)==PROJECTION_REVISION and group_valid(old):
             add_gizmo_inputs(old)
             c.object.update_tag(); redraw(); return {'FINISHED'}
-        names=('Size','Offset','Rotation','UV Map','Show Box Gizmo','Gizmo Mode','Seam Reduction','Box Axis Preference','Normal Smoothing Strength','Unsigned Normal Smoothing','Minimum Projection Alignment','Shared Opposite Face Orientation','Topology Cleanup','Region Cohesion','Cleanup Stretch Guard','Extra Region Pass','Relative Stretch Limit','Seam Guard Relaxation','Relaxed Alignment Floor','Broad Region Voting','Broad Vote Radius','Boundary Polish','Edge Loop Continuity','Loop Stretch Floor','Loop Corner Correction','Loop Alignment Tolerance','Smart Seam Polish','Seam Polish Alignment','Seam Polish Passes','Fast Region Cleanup','Whole Pipe U Repeats','Projection Mode','Plane Axis','Constrain U','Constrain V','Curve Input','Curve Length','Curve Circumference','Curve UV Source','Swap Curve UV Axes','Use Routed Seams','Marked Only Orientation')
+        names=('Size','Offset','Rotation','UV Map','Show Box Gizmo','Gizmo Mode','Seam Reduction','Box Axis Preference','Normal Smoothing Strength','Unsigned Normal Smoothing','Minimum Projection Alignment','Shared Opposite Face Orientation','Topology Cleanup','Region Cohesion','Cleanup Stretch Guard','Extra Region Pass','Relative Stretch Limit','Seam Guard Relaxation','Relaxed Alignment Floor','Broad Region Voting','Broad Vote Radius','Boundary Polish','Edge Loop Continuity','Loop Stretch Floor','Loop Corner Correction','Loop Alignment Tolerance','Smart Seam Polish','Seam Polish Alignment','Seam Polish Passes','Fast Region Cleanup','Whole Pipe U Repeats','Projection Mode','Plane Axis','Constrain U','Constrain V','Curve Input','Curve Length','Curve Circumference','Curve UV Source','Swap Curve UV Axes','Use Routed Seams','Marked Only Orientation','Use Vertex Group','Vertex Group','Weight Threshold','Invert Vertex Group')
         values={}
         new=None
         try:
-            for name in names:
+            for name in (*names,*ATTRIBUTE_INPUTS.values()):
                 if name in sockets(m):
                     value=get(m,name)
                     values[name]=tuple(value) if name in ('Size','Offset','Rotation','Box Axis Preference') else value
             new=group_create()
             m.node_group=new; c.view_layer.update()
             for name,value in values.items(): set_input(m,name,value)
+            for base,socket in ATTRIBUTE_INPUTS.items():
+                if socket not in values: set_input(m,socket,base)
         except Exception as e:
             m.node_group=old; c.view_layer.update()
             for name,value in values.items():
@@ -1560,7 +1791,7 @@ class UVW_OT_upgrade(bpy.types.Operator):
                 except Exception: pass
             if new and new.users==0: bpy.data.node_groups.remove(new)
             self.report({'ERROR'},str(e)); return {'CANCELLED'}
-        if values.get('Projection Mode')==3:
+        if values.get('Projection Mode')==3 and not instance_conflict(c.object,m):
             choose_pipe_or_fallback(c.object,m,self.report)
         c.object.update_tag(); redraw(); return {'FINISHED'}
 
@@ -2050,19 +2281,25 @@ def draw_add_modifier(self, context):
 
 def sync_checker(obj):
     preview=checker_preview.find(obj)
-    if not preview: return
     mapping=get_modifier(obj)
-    if not mapping:
-        checker_preview.remove(obj)
-        return
-    name=get(mapping,'UV Map')
-    if name and preview.node_group.get(checker_preview.UV_KEY)!=name:
+    if not preview or not mapping:
+        raise ValueError('Enable a checker preview and select a UVW modifier first')
+    available=sockets(mapping)
+    if 'UV Map' not in available: raise ValueError('Repair / Upgrade UVW Modifier first')
+    name=get(mapping,'UV Map',available)
+    if not name: raise ValueError('Choose a UV set first')
+    if not mapping.show_viewport: raise ValueError('Enable UVW mapping in the viewport first')
+    if preview.node_group.get(checker_preview.UV_KEY)!=name:
         checker_preview.enable(obj,name)
-        redraw()
+    redraw()
 
 
 def draw_checker_controls(layout,c,m):
     checker_preview.draw(layout,c,m)
+    preview=checker_preview.find(c.object)
+    if preview and m and 'UV Map' in sockets(m):
+        if preview.node_group.get(checker_preview.UV_KEY)!=get(m,'UV Map'):
+            layout.operator('object.uvw_checker_preview',text='Refresh Checker UV Set',icon='FILE_REFRESH').refresh=True
 
 
 class UVW_OT_checker_preview(bpy.types.Operator):
@@ -2070,13 +2307,16 @@ class UVW_OT_checker_preview(bpy.types.Operator):
     bl_label='Toggle UV Checker Preview'
     bl_description='Temporarily show the supplied checker using the evaluated UV set; original materials remain unchanged'
     bl_options={'REGISTER','UNDO'}
+    refresh: bpy.props.BoolProperty(default=False,options={'HIDDEN','SKIP_SAVE'})
     @classmethod
     def poll(cls,c):
         return bool(object_mode(c) and (get_modifier(c.object) or checker_preview.find(c.object)))
     def execute(self,c):
         obj=c.object
         try:
-            if checker_preview.find(obj):
+            if self.refresh:
+                sync_checker(obj)
+            elif checker_preview.find(obj):
                 checker_preview.remove(obj)
             else:
                 m=get_modifier(obj)
@@ -2084,6 +2324,7 @@ class UVW_OT_checker_preview(bpy.types.Operator):
                 if not name: raise ValueError('Choose a UV set first')
                 if not m.show_viewport: raise ValueError('Enable UVW mapping in the viewport first')
                 checker_preview.enable(obj,name)
+                select_modifier(obj,m)
             redraw()
             return {'FINISHED'}
         except Exception as exc:
@@ -2204,8 +2445,14 @@ class UVW_OT_island_transform(bpy.types.Operator):
             if self.action!='RESET' and m.node_group.get('uvw_projection_revision',0)!=PROJECTION_REVISION:
                 if 'FINISHED' not in bpy.ops.object.uvw_box_upgrade(): return {'CANCELLED'}
                 m=get_modifier(obj)
+            if instance_conflict(obj,m): raise ValueError('Make UVW Instance Independent first')
             settings=obj.uvw_route_settings
-            count=island_tools.apply(obj,m,c,self.action,get(m,'UV Map'),settings.island_split,settings.island_threshold,settings.island_pack,settings.island_padding)
+            face_mask=None
+            if 'Use Vertex Group' in sockets(m) and get(m,'Use Vertex Group'):
+                group=obj.vertex_groups.get(get(m,'Vertex Group'))
+                if group is None: raise ValueError('Choose an existing vertex group')
+                face_mask=island_tools.group_faces(obj.data,group.index,get(m,'Weight Threshold'),get(m,'Invert Vertex Group'))
+            count=island_tools.apply(obj,m,c,self.action,get(m,'UV Map'),settings.island_split,settings.island_threshold,settings.island_pack,settings.island_padding,face_mask=face_mask, attr_names=tuple(attribute_name(m,b) for b in island_tools.ATTRS), allowed_previous=is_box)
         except Exception as e:
             self.report({'ERROR'},str(e)); return {'CANCELLED'}
         _seam_cache.clear(); redraw()
@@ -2234,10 +2481,12 @@ def draw_normal_controls(layout,c):
     box=layout.box(); box.label(text='Mesh Normals')
     box.operator('object.uvw_auto_plane_transfer',icon='MOD_DATA_TRANSFER')
     box.label(text='Reuses one hidden source plane per object')
+    m=get_modifier(c.object)
+    if m and 'Use Vertex Group' in sockets(m) and get(m,'Use Vertex Group'):
+        box.label(text='Normal transfer is not UV-masked',icon='INFO')
 
-classes=(UVW_OT_island_transform,UVW_OT_auto_plane_transfer,UVWRouteSettings,UVWPreferences,UVW_OT_checker_preview,UVW_OT_size_preset,UVW_OT_anchor_corner,UVW_OT_plane_axis,UVW_OT_plane_fit,UVW_OT_route_loops,UVW_OT_prepare_routing,UVW_OT_before_subdivision,UVW_OT_seam_overlay,UVW_OT_pipe_seam,UVW_MT_pipe_seam,UVW_OT_rebuild_pipe,UVW_OT_projection_mode,UVW_OT_add,UVW_OT_fit,UVW_OT_bake,UVW_OT_select_uv_set,UVW_OT_new_uv_set,UVW_MT_uv_sets,UVW_OT_upgrade,UVW_OT_move_axis,UVW_OT_corner_snap,UVW_OT_scale_box,UVW_OT_gizmo_control,UVW_PT_panel,UVW_PT_modifier_tools,UVW_GT_fixed_handle,UVW_GGT_box)
+classes=(UVW_OT_select_instance,UVW_MT_instances,UVW_OT_independent_instance,UVW_OT_island_transform,UVW_OT_auto_plane_transfer,UVWRouteSettings,UVWPreferences,UVW_OT_checker_preview,UVW_OT_size_preset,UVW_OT_anchor_corner,UVW_OT_plane_axis,UVW_OT_plane_fit,UVW_OT_route_loops,UVW_OT_prepare_routing,UVW_OT_before_subdivision,UVW_OT_seam_overlay,UVW_OT_pipe_seam,UVW_MT_pipe_seam,UVW_OT_rebuild_pipe,UVW_OT_projection_mode,UVW_OT_add,UVW_OT_fit,UVW_OT_bake,UVW_OT_select_uv_set,UVW_OT_new_uv_set,UVW_MT_uv_sets,UVW_OT_upgrade,UVW_OT_move_axis,UVW_OT_corner_snap,UVW_OT_scale_box,UVW_OT_gizmo_control,UVW_PT_panel,UVW_PT_modifier_tools,UVW_GT_fixed_handle,UVW_GGT_box)
 def register():
-    global _handle
     if _registered: return
     try:
         _register_impl()
