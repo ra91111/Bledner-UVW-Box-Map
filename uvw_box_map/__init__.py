@@ -849,7 +849,7 @@ class UVW_OT_add(bpy.types.Operator):
     @classmethod
     def poll(cls,c): return object_mode(c) and c.object and c.object.type in {'MESH','CURVE'}
     def execute(self,c):
-        obj=c.object; g=None; m=None; created=False
+        obj=c.object; g=None; m=None; created=False; native_uv=None
         try:
             offset=(0.,0.,0.)
             prefs=c.preferences.addons.get(ADDON_ID)
@@ -866,7 +866,17 @@ class UVW_OT_add(bpy.types.Operator):
             preview=checker_preview.find(obj)
             if preview: obj.modifiers.move(len(obj.modifiers)-1,list(obj.modifiers).index(preview))
             select_modifier(obj,m)
-            set_input(m, 'UV Map', obj.data.uv_layers.active.name if obj.type=='MESH' and obj.data.uv_layers.active else 'UVMap')
+            target='UVMap'
+            if obj.type=='MESH':
+                if obj.data.uv_layers.active:
+                    target=obj.data.uv_layers.active.name
+                elif obj.data.users==1 and not obj.data.attributes.get(target) and obj.data.is_editable:
+                    native_uv=obj.data.uv_layers.new(name=target,do_init=False)
+                    if native_uv is None: raise RuntimeError('Unable to initialize native UV layer')
+                    target=native_uv.name
+                else:
+                    self.report({'INFO'},'Native UV initialization skipped for shared, read-only or conflicting mesh data')
+            if not set_input(m,'UV Map',target): raise RuntimeError('Unable to set UV target')
             set_input(m, 'Size', (3.,3.,3.))
             set_input(m, 'Offset', offset)
             set_input(m, 'Rotation', (0.,0.,0.))
@@ -875,6 +885,7 @@ class UVW_OT_add(bpy.types.Operator):
             obj.update_tag(); redraw()
         except Exception as e:
             if m: obj.modifiers.remove(m)
+            if native_uv is not None: obj.data.uv_layers.remove(native_uv)
             if created and g and g.users==0: bpy.data.node_groups.remove(g)
             import traceback
             traceback.print_exc()
