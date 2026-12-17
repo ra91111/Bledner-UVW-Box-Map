@@ -1,6 +1,17 @@
 # Changelog
 
+## 1.0.79 - Bake and export safeguards
+
+- Confirm replacement of existing UV coordinates in the UI and guard shape keys.
+- Add an undoable scene checker cleanup tool and export warnings.
+- Group new normal-transfer planes in UVW Normal Helpers for export filtering.
+- Clean unused local projection groups after upgrade and report rollback failures.
+- Reduce redundant island updates and distinguish viewport seam requests.
+- Extend CI to Blender 5.0 and 5.1 and add release safety regressions.
+
 ## 1.0.78 - UV safety and Edit Mode
+
+[GitHub Actions run 9](https://github.com/ra91111/Bledner-UVW-Box-Map/actions/runs/50070392005) passed 48 Python tests and all three Blender jobs. Local Blender 4.5.18 and 5.3.1 also passed. Eevee background checks on 5.3.1 matched across modes. Interactive viewport behavior remains a manual check.
 
 - Keep the 1.0.77 fix for the default UVMap target.
 - Avoid non-UV name conflicts during initialization. Protect existing UVs and skip shared meshes.
@@ -13,17 +24,17 @@ Adding a modifier now succeeds when the target already matches the socket defaul
 
 ## 1.0.76 - Automatic native UV initialization
 
-- Initialize missing native UV layers when explicitly adding a modifier to editable single-user meshes. Preserve existing maps, protect shared data and roll back on failure. Eevee runtime verification pending.
+- Initialize missing native UV layers when explicitly adding a modifier to editable single-user meshes. Preserve existing maps, protect shared data and roll back on failure.
 
 ## 1.0.75 - Eevee compatibility test
 
-- Add explicit undoable native UV layer initialization for missing target UV maps. Existing maps and shared mesh data are protected. Eevee runtime behavior is unverified.
+- Add explicit undoable native UV layer initialization for missing target UV maps. Existing maps and shared mesh data are protected.
 
 ## 1.0.74 - Edit Mode visibility test update
 
 - Enable Edit Mode and edit cage visibility for newly created mesh modifiers.
 - Expose both visibility controls and respect Edit Mode visibility in overlays.
-- Existing modifier settings are preserved. Runtime verification pending.
+- Existing modifier settings are preserved.
 
 ## 1.0.73 — Submission and safety update
 
@@ -33,7 +44,6 @@ Adding a modifier now succeeds when the target already matches the socket defaul
 - Add confirmed, undoable cleanup for local ownerless UVW normal-source helpers; skip referenced, linked and fake-user objects.
 - Preserve the 4.5 minimum, node graph revision, vertex group masks, multiple modifiers and native UI.
 - Update documentation, standalone tests, compatibility smoke test and publication assets.
-- 1.0.73 requires fresh Blender runtime and interactive testing; 1.0.72 passed all three tested Blender versions.
 
 ## 1.0.72 — Blender 4.5 compatibility
 

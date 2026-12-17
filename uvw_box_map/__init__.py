@@ -5,6 +5,7 @@ from .snap_screen import project_vertices, pick_vertex
 from .plane_orientation import plane_orientation
 import gpu
 import math
+from time import monotonic
 import uuid
 import numpy as np
 from .live_seams import seam_edges
@@ -959,6 +960,18 @@ class UVW_OT_bake(bpy.types.Operator):
     bl_idname='object.uvw_box_bake'; bl_label='UVW Box Map: Apply / Bake UVs'; bl_options={'REGISTER','UNDO'}
     @classmethod
     def poll(cls,c): return object_mode(c) and bool(get_modifier(c.object))
+    bl_description = 'Apply UV projection, replacing the coordinates in the target UV map'
+
+    def invoke(self, context, event):
+        obj = context.object
+        name = get(get_modifier(obj), 'UV Map')
+        if obj.type == 'MESH' and obj.data.uv_layers.get(name):
+            return context.window_manager.invoke_confirm(
+                self, event, title="Replace existing UV coordinates?",
+                message=f'Bake will write to "{name}" on "{obj.name}".',
+                confirm_text="Replace UVs", icon='WARNING')
+        return self.execute(context)
+
     def execute(self,c):
         m=get_modifier(c.object)
         # Native Geometry Nodes fields can bypass set_input.
@@ -985,6 +998,9 @@ class UVW_OT_bake(bpy.types.Operator):
                 self.report({'ERROR'},str(e)); return {'CANCELLED'}
             self.report({'INFO'},'Created baked mesh copy; original spline retained')
             return {'FINISHED'}
+        if c.object.data.shape_keys is not None:
+            self.report({'WARNING'}, 'Bake on a separate mesh without shape keys')
+            return {'CANCELLED'}
         if not group_valid(m.node_group):
             self.report({'WARNING'},'Repair UVW Modifier before baking'); return {'CANCELLED'}
         if c.object.data.users>1:
@@ -1129,7 +1145,9 @@ def draw_all_controls(l,c):
     draw_normal_controls(l,c)
     draw_island_controls(l,c)
     l.operator('object.uvw_box_fit')
-    l.operator('object.uvw_box_bake')
+    bake = l.row()
+    bake.operator_context = 'INVOKE_DEFAULT'
+    bake.operator('object.uvw_box_bake')
     l.label(text='Dimensions are object-local.')
 
 def build_guide_batch(world,size,offset,rot,mode,plane_axis):
@@ -1244,7 +1262,9 @@ def seam_context_key(c):
     if not m or not m.show_viewport or not group_valid(m.node_group): return None
     if obj.mode=='EDIT' and not m.show_in_editmode: return None
     if not obj.visible_get(view_layer=c.view_layer,viewport=c.space_data): return None
-    return (c.window.as_pointer(),c.view_layer.as_pointer(),obj.as_pointer(),m.as_pointer(),get(m,'UV Map'),bool(obj.get(SEAM_BOUNDARY,False)))
+    return (c.window.as_pointer(), c.view_layer.as_pointer(), obj.as_pointer(),
+            m.as_pointer(), get(m, 'UV Map'), bool(obj.get(SEAM_BOUNDARY, False)),
+            obj.session_uid, c.area.as_pointer())
 
 
 def evaluate_seam_positions(c,obj,key):
@@ -1303,6 +1323,9 @@ def refresh_seam_queue():
                     positions=evaluate_seam_positions(c,c.object,key)
                     cache_seam_result(key,(None,positions))
                     area.tag_redraw()
+                else:
+                    # Rate-limit requests during workspace or selection changes.
+                    cache_seam_result(key, monotonic() + 0.25)
     except (RuntimeError,ReferenceError,AttributeError,ValueError,KeyError,TypeError):
         cache_seam_result(key,(None,None))
     return .02 if _seam_pending else None
@@ -1314,6 +1337,11 @@ def draw_live_seams():
     if key is None: return
     obj=c.object
     cached=_seam_cache.get(key)
+    if isinstance(cached, float):
+        if monotonic() < cached:
+            return
+        _seam_cache.pop(key, None)
+        cached = None
     if cached is None:
         if c.area and (key in _seam_pending or len(_seam_pending)<8):
             _seam_pending[key]=c.area.as_pointer()
@@ -1808,6 +1836,7 @@ class UVW_PT_modifier_tools(bpy.types.Panel):
         draw_island_controls(l,c)
         row=l.row(align=True)
         row.operator('object.uvw_box_fit',text='Fit Box')
+        row.operator_context = 'INVOKE_DEFAULT'
         row.operator('object.uvw_box_bake',text='Bake UVs')
         if not group_valid(m.node_group) or m.node_group.get('uvw_projection_revision',0)!=PROJECTION_REVISION:
             l.operator('object.uvw_box_upgrade',text='Repair / Upgrade UVW Modifier',icon='FILE_REFRESH')
@@ -1838,11 +1867,20 @@ class UVW_OT_upgrade(bpy.types.Operator):
                 if socket not in values: set_input(m,socket,base)
         except Exception as e:
             m.node_group=old; c.view_layer.update()
-            for name,value in values.items():
-                try: set_input(m,name,value)
-                except Exception: pass
+            failed = []
+            for name, value in values.items():
+                try:
+                    # Restore even legacy values which fail current target validation.
+                    modifier_compat.write(m, sockets(m)[name], value)
+                except (KeyError, AttributeError, RuntimeError, TypeError, ValueError) as error:
+                    failed.append(f'{name}: {error}')
+            if failed:
+                self.report({'WARNING'}, 'Could not restore ' + ', '.join(failed))
             if new and new.users==0: bpy.data.node_groups.remove(new)
             self.report({'ERROR'},str(e)); return {'CANCELLED'}
+        if (old.users == 0 and old.library is None and old.override_library is None
+                and old.get(MARKER) and not old.use_fake_user and not old.asset_data):
+            bpy.data.node_groups.remove(old)
         if values.get('Projection Mode')==3 and not instance_conflict(c.object,m):
             choose_pipe_or_fallback(c.object,m,self.report)
         c.object.update_tag(); redraw(); return {'FINISHED'}
@@ -2354,6 +2392,35 @@ def draw_checker_controls(layout,c,m):
             layout.operator('object.uvw_checker_preview',text='Refresh Checker UV Set',icon='FILE_REFRESH').refresh=True
 
 
+class UVW_OT_clear_checkers(bpy.types.Operator):
+    bl_idname = 'object.uvw_clear_checkers'
+    bl_label = 'Remove Scene Checker Previews'
+    bl_description = 'Remove UVW checker modifiers from editable objects in this scene before export'
+    bl_options = {'REGISTER', 'UNDO'}
+
+    @classmethod
+    def poll(cls, context):
+        return context.mode == 'OBJECT'
+
+    def invoke(self, context, event):
+        return context.window_manager.invoke_confirm(self, event)
+
+    def execute(self, context):
+        count = skipped = 0
+        for obj in list(context.scene.objects):
+            if not checker_preview.find(obj):
+                continue
+            if not obj.is_editable or obj.override_library or obj.mode != 'OBJECT':
+                skipped += 1
+                continue
+            while checker_preview.find(obj):
+                checker_preview.remove(obj)
+                count += 1
+        self.report({'WARNING'} if skipped else {'INFO'},
+                    f'Removed {count} checker previews. Skipped {skipped} objects')
+        return {'FINISHED'}
+
+
 class UVW_OT_checker_preview(bpy.types.Operator):
     bl_idname='object.uvw_checker_preview'
     bl_label='Toggle UV Checker Preview'
@@ -2398,6 +2465,7 @@ class UVW_OT_auto_plane_transfer(bpy.types.Operator):
         obj=c.object; uvw=get_modifier(obj)
         source=None; data=None; transfer=None; created=False; old_source=None
         source_created=False; old_data=None; old_matrix=None
+        created_collection = None
         try:
             mesh=obj.data
             mesh.calc_loop_triangles()
@@ -2444,7 +2512,9 @@ class UVW_OT_auto_plane_transfer(bpy.types.Operator):
                 # Reuse the owned source even if the transfer was applied or removed.
                 source=next((o for o in bpy.data.objects if o.type=='MESH' and o.get('uvw_auto_normal_source') and o.get('uvw_normal_owner')==obj and o.is_editable),None)
             if source is None:
-                source=bpy.data.objects.new('UVW Normal Source - '+obj.name,data)
+                # Reserve space for the suffix Blender adds when names collide.
+                label = ('UVW Normal Source - ' + obj.name).encode('utf-8')[:59].decode('utf-8', 'ignore')
+                source = bpy.data.objects.new(label, data)
                 source_created=True
                 source['uvw_auto_normal_source']=True
                 source['uvw_normal_owner']=obj
@@ -2452,10 +2522,24 @@ class UVW_OT_auto_plane_transfer(bpy.types.Operator):
                 old_data=source.data
                 old_matrix=source.matrix_world.copy()
                 source.data=data
-            if c.scene.objects.get(source.name) is None:
-                c.scene.collection.objects.link(source)
-            source.matrix_world=obj.matrix_world.copy()
-            source.hide_render=True; source.hide_select=True; source.hide_set(True,view_layer=c.view_layer)
+            # The transfer reference alone does not keep an unlinked source on reload.
+            if source.name not in c.scene.objects:
+                helpers = next((child for child in c.scene.collection.children
+                                if child.get('uvw_helper_collection') and child.is_editable
+                                and child.library is None and child.users == 1), None)
+                if helpers is None:
+                    helpers = bpy.data.collections.new('UVW Normal Helpers')
+                    created_collection = helpers
+                    helpers['uvw_helper_collection'] = True
+                    helpers.hide_render = True
+                    helpers.hide_select = True
+                    c.scene.collection.children.link(helpers)
+                helpers.objects.link(source)
+            source.matrix_world = obj.matrix_world.copy()
+            source.hide_render = True
+            source.hide_select = True
+            if source.name in c.view_layer.objects:
+                source.hide_set(True, view_layer=c.view_layer)
             if transfer is None:
                 transfer=obj.modifiers.new('UVW Plane Normal Transfer','DATA_TRANSFER'); created=True
             transfer.use_object_transform=False
@@ -2476,6 +2560,8 @@ class UVW_OT_auto_plane_transfer(bpy.types.Operator):
                 elif old_data is not None:
                     source.data=old_data
                     source.matrix_world=old_matrix
+            if created_collection and not created_collection.objects:
+                bpy.data.collections.remove(created_collection)
             if data is not None and data.users==0: bpy.data.meshes.remove(data)
             self.report({'ERROR'},str(exc)); return {'CANCELLED'}
         if old_data is not None and old_data.users==0:
@@ -2566,7 +2652,7 @@ def draw_normal_controls(layout,c):
     if m and 'Use Vertex Group' in sockets(m) and get(m,'Use Vertex Group'):
         box.label(text='Normal transfer is not UV-masked',icon='INFO')
 
-classes=(UVW_OT_cleanup_normal_sources,UVW_OT_select_instance,UVW_MT_instances,UVW_OT_independent_instance,UVW_OT_island_transform,UVW_OT_auto_plane_transfer,UVWRouteSettings,UVWPreferences,UVW_OT_checker_preview,UVW_OT_size_preset,UVW_OT_anchor_corner,UVW_OT_plane_axis,UVW_OT_plane_fit,UVW_OT_route_loops,UVW_OT_prepare_routing,UVW_OT_before_subdivision,UVW_OT_seam_overlay,UVW_OT_pipe_seam,UVW_MT_pipe_seam,UVW_OT_rebuild_pipe,UVW_OT_projection_mode,UVW_OT_add,UVW_OT_fit,UVW_OT_bake,UVW_OT_select_uv_set,UVW_OT_new_uv_set,UVW_OT_init_edit_uv,UVW_MT_uv_sets,UVW_OT_upgrade,UVW_OT_move_axis,UVW_OT_corner_snap,UVW_OT_scale_box,UVW_OT_gizmo_control,UVW_PT_panel,UVW_PT_modifier_tools,UVW_GT_fixed_handle,UVW_GGT_box)
+classes=(UVW_OT_clear_checkers,UVW_OT_cleanup_normal_sources,UVW_OT_select_instance,UVW_MT_instances,UVW_OT_independent_instance,UVW_OT_island_transform,UVW_OT_auto_plane_transfer,UVWRouteSettings,UVWPreferences,UVW_OT_checker_preview,UVW_OT_size_preset,UVW_OT_anchor_corner,UVW_OT_plane_axis,UVW_OT_plane_fit,UVW_OT_route_loops,UVW_OT_prepare_routing,UVW_OT_before_subdivision,UVW_OT_seam_overlay,UVW_OT_pipe_seam,UVW_MT_pipe_seam,UVW_OT_rebuild_pipe,UVW_OT_projection_mode,UVW_OT_add,UVW_OT_fit,UVW_OT_bake,UVW_OT_select_uv_set,UVW_OT_new_uv_set,UVW_OT_init_edit_uv,UVW_MT_uv_sets,UVW_OT_upgrade,UVW_OT_move_axis,UVW_OT_corner_snap,UVW_OT_scale_box,UVW_OT_gizmo_control,UVW_PT_panel,UVW_PT_modifier_tools,UVW_GT_fixed_handle,UVW_GGT_box)
 def register():
     if _registered: return
     try:

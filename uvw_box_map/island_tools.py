@@ -159,7 +159,6 @@ def apply(obj, modifier, context, mode, uv_name, split=False, threshold=math.pi/
     disabled=[m for m in mods[index+1:] if m.show_viewport]
     try:
         for m in disabled: m.show_viewport=False
-        context.view_layer.update()
         ev=obj.evaluated_get(context.evaluated_depsgraph_get()); em=ev.data
         if len(em.loops)!=len(mesh.loops) or len(em.polygons)!=len(mesh.polygons): raise ValueError('Mapping changed mesh topology')
         layer=em.uv_layers.get(uv_name)
@@ -170,7 +169,8 @@ def apply(obj, modifier, context, mode, uv_name, split=False, threshold=math.pi/
         xyz=np.empty(len(mesh.vertices)*3,dtype=np.float32); mesh.vertices.foreach_get('co',xyz); xyz=xyz.reshape(-1,3)[vi]
     finally:
         for m in disabled: m.show_viewport=True
-        context.view_layer.update()
+        if disabled:
+            context.view_layer.update()
     n=len(mesh.loops); old=np.zeros((n,2,3),dtype=np.float32); old[:,0,0]=1; old[:,1,1]=1
     for i,name in enumerate(attr_names):
         a=mesh.attributes.get(name)

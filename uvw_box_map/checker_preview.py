@@ -166,6 +166,10 @@ def draw(layout, context, mapping):
         box.label(text='Empty: bundled A1-H8 checker')
     if enabled:
         layout.label(text='Use Material Preview shading', icon='STATUS_INFO')
+        layout.label(text='Remove previews before export', icon='ERROR')
+        row = layout.row()
+        row.operator_context = 'INVOKE_DEFAULT'
+        row.operator('object.uvw_clear_checkers')
 
 
 def update_settings(obj, context):

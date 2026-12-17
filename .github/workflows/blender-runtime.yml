@@ -48,6 +48,10 @@ jobs:
         include:
           - version: "4.5.0"
             series: "4.5"
+          - version: "5.0.0"
+            series: "5.0"
+          - version: "5.1.0"
+            series: "5.1"
           - version: "5.2.5"
             series: "5.2"
           - version: "5.3.0"
@@ -98,7 +102,7 @@ jobs:
         run: |
           set -uo pipefail
           status=0
-          for script in tests/blender_compatibility_smoke.py tests/blender_vertex_group_smoke.py tests/blender_multiple_instances_smoke.py tests/blender_extended_audit.py tests/blender_native_uv.py; do
+          for script in tests/blender_compatibility_smoke.py tests/blender_vertex_group_smoke.py tests/blender_multiple_instances_smoke.py tests/blender_extended_audit.py tests/blender_native_uv.py tests/blender_release_safety.py; do
             "$BLENDER" --background --factory-startup --threads 4 --python-exit-code 1 --python "$script" |& tee "ci-logs/$(basename "$script" .py).log" || status=1
           done
           exit "$status"

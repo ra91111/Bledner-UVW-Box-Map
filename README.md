@@ -4,11 +4,11 @@
 
 A modifier-based UV projection workflow for Blender, inspired by traditional UVW mapping tools for environment art and hard-surface modeling.
 
-**Version:** 1.0.78 · **Maintainer:** Peter Gatchev · **Target:** Blender 4.5 LTS and newer.
+**Version:** 1.0.79 · **Maintainer:** Peter Gatchev · **Target:** Blender 4.5 LTS and newer.
 
 ## Edit Mode and UV safety
 
-Adding a modifier to an editable single-user mesh with no UVs now creates a native UV layer automatically. Existing UV maps retain their coordinates. Projection stays live until you bake it. Shared meshes skip automatic creation. Make the mesh single-user first if it needs its own UV layer.
+Adding a modifier to an editable single-user mesh with no UVs now creates a native UV layer automatically. With an existing active UV map, adding a modifier leaves the stored coordinates intact and targets that map for live projection. **Bake UVs replaces the target map's coordinates.** The interactive button asks for confirmation. To preserve the original, create a separate UV set with the + next to the UV selector before baking. Direct Python execution skips interactive confirmation. Shared meshes skip automatic creation. Make the mesh single-user first if it needs its own UV layer.
 
 For a modifier saved in an older file, select the mesh in Object Mode. In the modifier tools, click **Initialize Native UV Layer** if shown. Enable **Show Projection in Edit Mode** and check the material in Material Preview or Rendered shading. Initialization alone does not bake the projected coordinates into the UV Editor.
 
@@ -41,9 +41,15 @@ The Settings & Tools panel combines live Size, Offset, Rotation, UV Map, advance
 
 Adaptive Pipe requires supported continuous quad rings or a supported beveled spline; unsupported topology falls back to another projection. Rebuild pipe coordinates after geometry edits. Routing and island transforms require single-user mesh data and suitable modifier order. Island separation preserves scale and may extend outside 0–1; it cannot resolve self-overlap inside an island. The live seam overlay reads evaluated UVs. Topology routing runs only on explicit request (Route Topology Seams); reroute after geometry or rotation changes. Live UV projection and seam visualization remain available.
 
+## Export
+
+Before exporting, turn off checker previews. Exporters that evaluate viewport modifiers may include the checker material even though render visibility is off. **Remove Scene Checker Previews** removes the previews on editable objects across the current scene. This can affect objects shared with other scenes. Check for skipped objects and use selected-only export when appropriate.
+
+New normal-transfer helper planes live in **UVW Normal Helpers**. Keep this collection out of exports by exporting selected meshes only. Existing linked helpers stay in their collections to preserve saved scenes. Exclude these from exports. Use **Clean Orphaned Normal Sources** after deleting owners.
+
 ## Development and validation
 
-See `CHANGELOG.md` and `README.txt` for history and detailed feature notes. The GitHub source distribution includes standalone algorithm tests. Blender is required for runtime checks; from the source repository root:
+The install ZIP contains only the extension. [Source tests](https://github.com/ra91111/Bledner-UVW-Box-Map/tree/main/tests) run from the repository root. See [GitHub Actions](https://github.com/ra91111/Bledner-UVW-Box-Map/actions/workflows/blender-runtime.yml) for results by commit. [Run 9 for 1.0.78](https://github.com/ra91111/Bledner-UVW-Box-Map/actions/runs/50070392005) passed 48 algorithm tests and Blender 4.5.0, 5.2.5 and 5.3.0 background jobs. Background renders cannot verify interactive viewport refresh.
 
 ```sh
 python -m unittest discover -s tests -v
@@ -68,13 +74,11 @@ If a native duplicated modifier shares helper attributes, select it and click **
 In Modifier Properties > UVW Box Map — Settings & Tools, enable Use Vertex Group, choose a mesh vertex group, and set Weight Threshold (default 0, strictly greater than threshold). Only complete faces whose vertices all pass the threshold are mapped. Invert maps the complementary faces. An invalid or empty group name selects nothing when the mask is enabled. Disable the mask to map the whole object. Existing UVs outside the selected faces are preserved; if a new UV map is created, unselected corners start at zero. Island orientation and reset are restricted to the selected faces. Fit, topology routing, checker preview and normal transfer still operate on the full object; the mask restricts UV writes, not geometry or materials. Existing modifiers: click Repair / Upgrade UVW Modifier to expose the new inputs. This release is based on 1.0.66, without the experimental custom stack.
 
 
-1.0.71 audit follow-up: Checker preview no longer synchronizes on the background timer. When the selected UV channel changes, use Refresh Checker UV Set in Settings & Tools, or toggle the checker off and on. In 1.0.71 live seam routing was opt-in; in 1.0.73 it has been replaced by explicit routing. Empty/missing seam overlays are cached until invalidation. The first overlay rebuild still evaluates the mesh. Version 1.0.71 passed the official validator and both runtime smoke tests on Blender 5.3.1.
 
 ## Compatibility (1.0.72 onward)
 
 One package targets Blender 4.5–5.1 using legacy modifier ID properties and Blender 5.2+ using RNA modifier inputs. Both branches retain independent per-modifier values and bind UI fields directly to the modifier. The projection graph revision is unchanged. The checker-removal control remains available after deleting the last UVW modifier.
 
-Version 1.0.72 passed 45 standalone tests and all five automated checks on Blender 4.5.16 LTS, 5.2.5 LTS and 5.3.1 (Windows). Blender 5.0 and 5.1 were not independently tested. Run the three Blender smoke scripts in `tests/` with `--background --factory-startup --python-exit-code 1 --python` before publishing a new build. Adaptive Pipe, modal gizmos and visual panel behavior still require interactive regression testing.
 
 ## Submission safety update (1.0.73)
 
