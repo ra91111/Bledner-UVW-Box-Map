@@ -40,12 +40,13 @@ ATTRIBUTE_INPUTS = {
 _handle = None
 _seam_cache = {}
 _seam_pending = {}
+_seam_retry = {}
 _guide_cache = {}
 _corner_preview = {}
 
 @bpy.app.handlers.persistent
 def invalidate_seam_cache(*args):
-    _seam_cache.clear(); _seam_pending.clear(); _guide_cache.clear(); _corner_preview.clear()
+    _seam_cache.clear(); _seam_pending.clear(); _seam_retry.clear(); _guide_cache.clear(); _corner_preview.clear()
 
 @bpy.app.handlers.persistent
 def invalidate_updated_seams(scene, depsgraph):
@@ -55,11 +56,11 @@ def invalidate_updated_seams(scene, depsgraph):
         return
     for update in depsgraph.updates:
         if isinstance(update.id, bpy.types.NodeTree):
-            _seam_cache.clear(); _seam_pending.clear(); return
+            _seam_cache.clear(); _seam_pending.clear(); _seam_retry.clear(); return
         if update.is_updated_geometry or update.is_updated_transform:
             # Object updates can also affect dependent modifiers, so keep
             # conservative invalidation rather than display stale UV seams.
-            _seam_cache.clear(); _seam_pending.clear(); return
+            _seam_cache.clear(); _seam_pending.clear(); _seam_retry.clear(); return
 
 CORNERS = tuple((x,y,z) for x in (-1,1) for y in (-1,1) for z in (-1,1))
 
@@ -718,7 +719,7 @@ class UVW_OT_select_instance(bpy.types.Operator):
         try: select_modifier(obj,m)
         except (RuntimeError,AttributeError,TypeError) as e:
             self.report({'ERROR'},str(e)); return {'CANCELLED'}
-        _seam_cache.clear(); _seam_pending.clear(); redraw(); return {'FINISHED'}
+        _seam_cache.clear(); _seam_pending.clear(); _seam_retry.clear(); redraw(); return {'FINISHED'}
 
 class UVW_MT_instances(bpy.types.Menu):
     bl_idname='UVW_MT_instances'; bl_label='UVW Box Map Instances'
@@ -797,7 +798,7 @@ def set_input(m, name, value):
         if error:
             raise ValueError(error)
     if not modifier_compat.write(m,sockets(m)[name],value): return False
-    _seam_cache.clear(); _seam_pending.clear()
+    _seam_cache.clear(); _seam_pending.clear(); _seam_retry.clear()
     return True
 
 def draw_input(layout,m,name,available=None,**kwargs):
@@ -1231,7 +1232,7 @@ class UVW_OT_seam_overlay(bpy.types.Operator):
     def poll(cls,c): return bool(get_modifier(c.object))
     def execute(self,c):
         if self.setting=='REFRESH':
-            _seam_cache.clear(); _seam_pending.clear(); redraw(); return {'FINISHED'}
+            _seam_cache.clear(); _seam_pending.clear(); _seam_retry.clear(); redraw(); return {'FINISHED'}
         key={'SHOW':SEAM_OVERLAY,'XRAY':SEAM_XRAY,'BOUNDARY':SEAM_BOUNDARY}[self.setting]
         c.object[key]=not bool(c.object.get(key,False))
         redraw()
@@ -1251,8 +1252,15 @@ def draw_seam_controls(layout,c):
 
 def cache_seam_result(key, result):
     if len(_seam_cache)>=8 and key not in _seam_cache:
-        _seam_cache.clear()
+        _seam_cache.pop(next(iter(_seam_cache)))
+    _seam_retry.pop(key, None)
     _seam_cache[key]=result
+
+
+def defer_seam_request(key):
+    if len(_seam_retry) >= 16 and key not in _seam_retry:
+        _seam_retry.pop(next(iter(_seam_retry)))
+    _seam_retry[key] = monotonic() + 0.25
 
 
 def seam_context_key(c):
@@ -1264,7 +1272,7 @@ def seam_context_key(c):
     if not obj.visible_get(view_layer=c.view_layer,viewport=c.space_data): return None
     return (c.window.as_pointer(), c.view_layer.as_pointer(), obj.as_pointer(),
             m.as_pointer(), get(m, 'UV Map'), bool(obj.get(SEAM_BOUNDARY, False)),
-            obj.session_uid, c.area.as_pointer())
+            obj.session_uid)
 
 
 def evaluate_seam_positions(c,obj,key):
@@ -1316,18 +1324,22 @@ def refresh_seam_queue():
         window=next((w for w in wm.windows if w.as_pointer()==key[0]),None) if wm else None
         area=next((a for a in window.screen.areas if a.as_pointer()==area_id and a.type=='VIEW_3D'),None) if window and window.screen else None
         region=next((r for r in area.regions if r.type=='WINDOW'),None) if area else None
-        if region is not None:
+        if region is None:
+            defer_seam_request(key)
+        else:
             with bpy.context.temp_override(window=window,area=area,region=region):
                 c=bpy.context
                 if seam_context_key(c)==key:
                     positions=evaluate_seam_positions(c,c.object,key)
                     cache_seam_result(key,(None,positions))
-                    area.tag_redraw()
+                    for view in window.screen.areas:
+                        if view.type == 'VIEW_3D':
+                            view.tag_redraw()
                 else:
                     # Rate-limit requests during workspace or selection changes.
-                    cache_seam_result(key, monotonic() + 0.25)
+                    defer_seam_request(key)
     except (RuntimeError,ReferenceError,AttributeError,ValueError,KeyError,TypeError):
-        cache_seam_result(key,(None,None))
+        defer_seam_request(key)
     return .02 if _seam_pending else None
 
 
@@ -1337,12 +1349,10 @@ def draw_live_seams():
     if key is None: return
     obj=c.object
     cached=_seam_cache.get(key)
-    if isinstance(cached, float):
-        if monotonic() < cached:
-            return
-        _seam_cache.pop(key, None)
-        cached = None
     if cached is None:
+        if _seam_retry.get(key, 0) > monotonic():
+            return
+        _seam_retry.pop(key, None)
         if c.area and (key in _seam_pending or len(_seam_pending)<8):
             _seam_pending[key]=c.area.as_pointer()
             if not bpy.app.timers.is_registered(refresh_seam_queue):
@@ -2593,7 +2603,7 @@ class UVW_OT_island_transform(bpy.types.Operator):
             count=island_tools.apply(obj,m,c,self.action,get(m,'UV Map'),settings.island_split,settings.island_threshold,settings.island_pack,settings.island_padding,face_mask=face_mask, attr_names=tuple(attribute_name(m,b) for b in island_tools.ATTRS), allowed_previous=is_box)
         except Exception as e:
             self.report({'ERROR'},str(e)); return {'CANCELLED'}
-        _seam_cache.clear(); _seam_pending.clear(); redraw()
+        _seam_cache.clear(); _seam_pending.clear(); _seam_retry.clear(); redraw()
         self.report({'INFO'},'Island orientation reset' if self.action=='RESET' else f'Transformed {count} UV islands')
         return {'FINISHED'}
 
@@ -2624,9 +2634,7 @@ class UVW_OT_cleanup_normal_sources(bpy.types.Operator):
     def invoke(self,c,event): return c.window_manager.invoke_confirm(self,event)
     def execute(self,c):
         candidates=[o for o in bpy.data.objects if o.type=='MESH' and o.get('uvw_auto_normal_source') and not o.get('uvw_normal_owner') and o.is_editable and o.library is None and o.override_library is None and not o.use_fake_user]
-        if not candidates:
-            self.report({'INFO'},'No orphaned UVW normal sources'); return {'FINISHED'}
-        users=bpy.data.user_map(subset=set(candidates))
+        users = bpy.data.user_map(subset=set(candidates)) if candidates else {}
         removed=0
         for source in candidates:
             # user_map also reports Scene for objects inside nested collections.
@@ -2643,7 +2651,22 @@ class UVW_OT_cleanup_normal_sources(bpy.types.Operator):
             if data is not None and data.users==0 and data.library is None and not data.use_fake_user:
                 bpy.data.meshes.remove(data)
             removed+=1
-        self.report({'INFO'},f'Removed {removed} orphaned normal sources'); redraw(); return {'FINISHED'}
+        # Only direct child collections created by this add-on in the current scene.
+        empty = {group for group in c.scene.collection.children
+                 if group.get('uvw_helper_collection') and group.is_editable
+                 and not group.objects and not group.children and group.users == 1
+                 and not group.library and not group.override_library
+                 and not group.use_fake_user and not group.asset_data}
+        references = bpy.data.user_map(subset=empty) if empty else {}
+        cleared = 0
+        for group in empty:
+            if references.get(group, set()) - {c.scene, c.scene.collection}:
+                continue
+            bpy.data.collections.remove(group)
+            cleared += 1
+        self.report({'INFO'}, f'Removed {removed} orphaned sources and {cleared} empty helper collections')
+        redraw()
+        return {'FINISHED'}
 
 
 def draw_normal_controls(layout,c):
@@ -2696,7 +2719,7 @@ def unregister():
     for handlers in (bpy.app.handlers.load_post,bpy.app.handlers.undo_post,bpy.app.handlers.redo_post):
         if invalidate_seam_cache in handlers: handlers.remove(invalidate_seam_cache)
     if invalidate_updated_seams in bpy.app.handlers.depsgraph_update_post: bpy.app.handlers.depsgraph_update_post.remove(invalidate_updated_seams)
-    _seam_cache.clear(); _seam_pending.clear(); _guide_cache.clear(); _corner_preview.clear()
+    _seam_cache.clear(); _seam_pending.clear(); _seam_retry.clear(); _guide_cache.clear(); _corner_preview.clear()
     if _handle is not None: bpy.types.SpaceView3D.draw_handler_remove(_handle,'WINDOW'); _handle=None
     for menu in reversed(_menus):
         menu.remove(draw_add_modifier)

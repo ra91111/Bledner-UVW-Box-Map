@@ -1,6 +1,14 @@
 # Changelog
 
+## 1.0.81 - Overlay caching and validation
+
+- Share cached seam positions between areas in the same window and separate retry timing from draw data. Defer missing viewport requests and evict one cache entry at a time.
+- Remove empty, local, unreferenced helper collections from the active scene during orphan cleanup.
+- Compare island transforms numerically with a downstream topology change and exercise the Bake confirmation in a windowed Blender job.
+
 ## 1.0.80 - Nested helper cleanup
+
+[Run 11](https://github.com/ra91111/Bledner-UVW-Box-Map/actions/runs/50072757386) passed all 48 algorithm tests and the Blender 4.5.0, 5.0.0, 5.1.0, 5.2.5 and 5.3.0 jobs.
 
 - Recognize indirect scene membership for generated helpers inside collections. Preserve helpers still referenced by other objects or datablocks.
 - Supersedes 1.0.79, which failed the owner deletion regression in GitHub Actions run 10.

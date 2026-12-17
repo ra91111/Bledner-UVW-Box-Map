@@ -2,7 +2,7 @@
 
 A modifier-based UV projection workflow for Blender, inspired by traditional UVW mapping tools for environment art and hard-surface modeling.
 
-**Version:** 1.0.80 · **Maintainer:** Peter Gatchev · **Target:** Blender 4.5 LTS and newer.
+**Version:** 1.0.81 · **Maintainer:** Peter Gatchev · **Target:** Blender 4.5 LTS and newer.
 
 ## Edit Mode and UV safety
 
@@ -47,7 +47,7 @@ New normal-transfer helper planes live in **UVW Normal Helpers**. Keep this coll
 
 ## Development and validation
 
-The install ZIP contains only the extension. [Source tests](https://github.com/ra91111/Bledner-UVW-Box-Map/tree/main/tests) run from the repository root. See [GitHub Actions](https://github.com/ra91111/Bledner-UVW-Box-Map/actions/workflows/blender-runtime.yml) for results by commit. [Run 9 for 1.0.78](https://github.com/ra91111/Bledner-UVW-Box-Map/actions/runs/50070392005) passed 48 algorithm tests and Blender 4.5.0, 5.2.5 and 5.3.0 background jobs. Background renders cannot verify interactive viewport refresh.
+The install ZIP contains only the extension. [Source tests](https://github.com/ra91111/Bledner-UVW-Box-Map/tree/main/tests) run from the repository root. See [GitHub Actions](https://github.com/ra91111/Bledner-UVW-Box-Map/actions/workflows/blender-runtime.yml) for results by commit. [Run 11 for 1.0.80](https://github.com/ra91111/Bledner-UVW-Box-Map/actions/runs/50072757386) passed 48 algorithm tests and Blender 4.5.0, 5.0.0, 5.1.0, 5.2.5 and 5.3.0 background jobs. Background renders cannot verify interactive viewport refresh.
 
 ```sh
 python -m unittest discover -s tests -v
