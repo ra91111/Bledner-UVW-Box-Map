@@ -1024,6 +1024,28 @@ class UVW_OT_new_uv_set(bpy.types.Operator):
         obj.update_tag(); redraw()
         return {'FINISHED'}
 
+class UVW_OT_init_edit_uv(bpy.types.Operator):
+    bl_idname='object.uvw_init_edit_uv'
+    bl_label='Initialize Native UV Layer'
+    bl_description='Create the missing native UV layer for Edit Mode material compatibility without baking projection'
+    bl_options={'REGISTER','UNDO'}
+    @classmethod
+    def poll(cls,c):
+        return bool(object_mode(c) and c.object.type=='MESH' and get_modifier(c.object))
+    def execute(self,c):
+        obj=c.object; m=get_modifier(obj); name=get(m,'UV Map')
+        if not name or obj.data.attributes.get(name):
+            self.report({'WARNING'},'UV name is empty or already exists'); return {'CANCELLED'}
+        if obj.data.users>1:
+            self.report({'ERROR'},'Make mesh data single-user first'); return {'CANCELLED'}
+        try:
+            uv=obj.data.uv_layers.new(name=name,do_init=False)
+            if uv is None: raise RuntimeError('Unable to create UV layer')
+        except RuntimeError as e:
+            self.report({'ERROR'},str(e)); return {'CANCELLED'}
+        obj.update_tag(); redraw()
+        return {'FINISHED'}
+
 def draw_uv_sets(layout,c,m):
     box=layout.box()
     box.label(text='UV Set / Map Channel')
@@ -1679,6 +1701,9 @@ class UVW_PT_modifier_tools(bpy.types.Panel):
         if not object_mode(c):
             l.label(text='Topology-writing tools require Object Mode',icon='INFO')
         l.prop(m,'show_in_editmode',text='Show Projection in Edit Mode')
+        if c.object.type=='MESH' and not c.object.data.uv_layers.get(get(m,'UV Map')):
+            l.operator('object.uvw_init_edit_uv',icon='GROUP_UVS')
+            l.label(text='Native UV layer required for compatibility test',icon='INFO')
         if c.object.type=='MESH':
             row=l.row(); row.enabled=m.show_in_editmode
             row.prop(m,'show_on_cage',text='Show Projection on Edit Cage')
@@ -2495,7 +2520,7 @@ def draw_normal_controls(layout,c):
     if m and 'Use Vertex Group' in sockets(m) and get(m,'Use Vertex Group'):
         box.label(text='Normal transfer is not UV-masked',icon='INFO')
 
-classes=(UVW_OT_cleanup_normal_sources,UVW_OT_select_instance,UVW_MT_instances,UVW_OT_independent_instance,UVW_OT_island_transform,UVW_OT_auto_plane_transfer,UVWRouteSettings,UVWPreferences,UVW_OT_checker_preview,UVW_OT_size_preset,UVW_OT_anchor_corner,UVW_OT_plane_axis,UVW_OT_plane_fit,UVW_OT_route_loops,UVW_OT_prepare_routing,UVW_OT_before_subdivision,UVW_OT_seam_overlay,UVW_OT_pipe_seam,UVW_MT_pipe_seam,UVW_OT_rebuild_pipe,UVW_OT_projection_mode,UVW_OT_add,UVW_OT_fit,UVW_OT_bake,UVW_OT_select_uv_set,UVW_OT_new_uv_set,UVW_MT_uv_sets,UVW_OT_upgrade,UVW_OT_move_axis,UVW_OT_corner_snap,UVW_OT_scale_box,UVW_OT_gizmo_control,UVW_PT_panel,UVW_PT_modifier_tools,UVW_GT_fixed_handle,UVW_GGT_box)
+classes=(UVW_OT_cleanup_normal_sources,UVW_OT_select_instance,UVW_MT_instances,UVW_OT_independent_instance,UVW_OT_island_transform,UVW_OT_auto_plane_transfer,UVWRouteSettings,UVWPreferences,UVW_OT_checker_preview,UVW_OT_size_preset,UVW_OT_anchor_corner,UVW_OT_plane_axis,UVW_OT_plane_fit,UVW_OT_route_loops,UVW_OT_prepare_routing,UVW_OT_before_subdivision,UVW_OT_seam_overlay,UVW_OT_pipe_seam,UVW_MT_pipe_seam,UVW_OT_rebuild_pipe,UVW_OT_projection_mode,UVW_OT_add,UVW_OT_fit,UVW_OT_bake,UVW_OT_select_uv_set,UVW_OT_new_uv_set,UVW_OT_init_edit_uv,UVW_MT_uv_sets,UVW_OT_upgrade,UVW_OT_move_axis,UVW_OT_corner_snap,UVW_OT_scale_box,UVW_OT_gizmo_control,UVW_PT_panel,UVW_PT_modifier_tools,UVW_GT_fixed_handle,UVW_GGT_box)
 def register():
     if _registered: return
     try:
