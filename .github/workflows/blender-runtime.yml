@@ -55,7 +55,6 @@ jobs:
     env:
       BLENDER_VERSION: ${{ matrix.version }}
       BLENDER_SERIES: ${{ matrix.series }}
-      BLENDER_USER_RESOURCES: ${{ runner.temp }}/uvw-blender-user
     steps:
       - uses: actions/checkout@v7.0.1
         with:
@@ -65,6 +64,8 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          export BLENDER_USER_RESOURCES="$RUNNER_TEMP/uvw-blender-user"
+          echo "BLENDER_USER_RESOURCES=$BLENDER_USER_RESOURCES" >> "$GITHUB_ENV"
           mkdir -p "$RUNNER_TEMP/blender" "$BLENDER_USER_RESOURCES" ci-logs ci-package
           cd "$RUNNER_TEMP/blender"
           archive="blender-$BLENDER_VERSION-linux-x64.tar.xz"
@@ -97,12 +98,12 @@ jobs:
         run: |
           set -uo pipefail
           status=0
-          for script in tests/blender_compatibility_smoke.py tests/blender_vertex_group_smoke.py tests/blender_multiple_instances_smoke.py tests/blender_extended_audit.py; do
+          for script in tests/blender_compatibility_smoke.py tests/blender_vertex_group_smoke.py tests/blender_multiple_instances_smoke.py tests/blender_extended_audit.py tests/blender_native_uv.py; do
             "$BLENDER" --background --factory-startup --threads 4 --python-exit-code 1 --python "$script" |& tee "ci-logs/$(basename "$script" .py).log" || status=1
           done
           exit "$status"
 
-      # Run independently so a smoke-test failure doesn't hide the known bake regressions.
+      # Run independently so a smoke-test failure doesn't hide UV safety regressions.
       - name: UV target data-integrity regression tests
         if: ${{ !cancelled() && env.BLENDER != '' }}
         shell: bash

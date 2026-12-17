@@ -1,7 +1,8 @@
-UVW Box Map 1.0.73 — Submission release candidate
+UVW Box Map 1.0.78 — Edit Mode and UV target safety
 ==================================================
-Maintainer: Peter Gatchev. Target minimum: Blender 4.5.0. 1.0.72 verified on Blender 4.5.16 / 5.2.5 / 5.3.1; 1.0.73 runtime tests pending.
+Maintainer: Peter Gatchev. Target minimum: Blender 4.5.0.
 See CHANGELOG.md and ASSET_LICENSE.txt.
+New modifiers automatically initialize missing native UVs on editable single-user meshes. For existing modifiers use Initialize Native UV Layer in Object Mode.
 1.0.73: Automatic routing removed. Use Route Topology Seams manually.
 Live seam overlay CPU work is deferred; refresh with the overlay refresh button.
 Clean Orphaned Normal Sources is available under Mesh Normals.

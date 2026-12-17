@@ -4,9 +4,15 @@
 
 A modifier-based UV projection workflow for Blender, inspired by traditional UVW mapping tools for environment art and hard-surface modeling.
 
-**Version:** 1.0.73 · **Maintainer:** Peter Gatchev · **Target:** Blender 4.5 LTS and newer.
+**Version:** 1.0.78 · **Maintainer:** Peter Gatchev · **Target:** Blender 4.5 LTS and newer.
 
-**Validation:** 1.0.72 passed the official validator and three runtime smoke tests on Windows Blender 4.5.16, 5.2.5 and 5.3.1. Version 1.0.73 changes the routing/overlay lifecycle and requires a fresh runtime pass.
+## Edit Mode and UV safety
+
+Adding a modifier to an editable single-user mesh with no UVs now creates a native UV layer automatically. Existing UV maps retain their coordinates. Projection stays live until you bake it. Shared meshes skip automatic creation. Make the mesh single-user first if it needs its own UV layer.
+
+For a modifier saved in an older file, select the mesh in Object Mode. In the modifier tools, click **Initialize Native UV Layer** if shown. Enable **Show Projection in Edit Mode** and check the material in Material Preview or Rendered shading. Initialization alone does not bake the projected coordinates into the UV Editor.
+
+Choose a non-empty target that does not conflict with a non-UV attribute. Blender's native Geometry Nodes input can bypass the add-on setter. If the panel reports a name conflict, choose a different target before applying the modifier. Use the add-on's **Bake UVs** button for target validation.
 
 ## Features
 
@@ -74,4 +80,4 @@ Version 1.0.72 passed 45 standalone tests and all five automated checks on Blend
 
 Automatic topology routing has been removed to prevent changes outside Undo and background mesh hashing. Press Route Topology Seams manually to refresh routing. Existing routed attributes remain intact. The optional live seam overlay uses an on-demand, read-only timer to extract evaluated mesh data; the draw callback uploads/draws cached GPU geometry. Click the refresh icon next to seam overlay options after a transient failure. The evaluation still runs on Blender's main thread and may be noticeable on dense meshes.
 
-Use Mesh Normals > Clean Orphaned Normal Sources to remove ownerless, unreferenced generated planes. This is explicit and undoable; linked or referenced helpers are skipped. The normal-source lookup and some Python topology/vertex-group loops remain unchanged. Version 1.0.73 needs fresh Blender runtime checks and manual testing of the viewport, cleanup and Undo.
+Use Mesh Normals > Clean Orphaned Normal Sources to remove ownerless, unreferenced generated planes. This is explicit and undoable; linked or referenced helpers are skipped. The normal-source lookup and some Python topology/vertex-group loops remain unchanged. Interactive viewport controls and Undo require manual testing.

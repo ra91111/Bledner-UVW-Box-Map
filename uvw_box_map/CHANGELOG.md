@@ -1,5 +1,30 @@
 # Changelog
 
+## 1.0.78 - UV safety and Edit Mode
+
+- Keep the 1.0.77 fix for the default UVMap target.
+- Avoid non-UV name conflicts during initialization. Protect existing UVs and skip shared meshes.
+- Check blank, oversized and conflicting names before baking with the add-on, including names entered in native modifier fields.
+- Add regression tests for Edit Mode, duplicate modifiers, shared meshes and invalid targets.
+
+## 1.0.77 - UV target validation
+
+Adding a modifier now succeeds when the target already matches the socket default. The operator verifies the resulting UV name and keeps automatic native UV initialization.
+
+## 1.0.76 - Automatic native UV initialization
+
+- Initialize missing native UV layers when explicitly adding a modifier to editable single-user meshes. Preserve existing maps, protect shared data and roll back on failure. Eevee runtime verification pending.
+
+## 1.0.75 - Eevee compatibility test
+
+- Add explicit undoable native UV layer initialization for missing target UV maps. Existing maps and shared mesh data are protected. Eevee runtime behavior is unverified.
+
+## 1.0.74 - Edit Mode visibility test update
+
+- Enable Edit Mode and edit cage visibility for newly created mesh modifiers.
+- Expose both visibility controls and respect Edit Mode visibility in overlays.
+- Existing modifier settings are preserved. Runtime verification pending.
+
 ## 1.0.73 — Submission and safety update
 
 - Remove automatic topology-routing scene writes and persistent polling. Use the existing undoable Route Topology Seams action after geometry or rotation changes. Live UV projection and evaluated seam visualization remain available.

@@ -778,7 +778,23 @@ def get(m,name,available=None):
     identifier=(sockets(m) if available is None else available)[name]
     return modifier_compat.read(m,identifier)
 
+def uv_target_error(obj, name):
+    if not isinstance(name, str) or not name.strip():
+        return 'Choose a non-empty UV map name'
+    if len(name.encode('utf-8')) > 63:
+        return 'UV map names must fit in 63 UTF-8 bytes'
+    if obj.type == 'MESH':
+        mesh = obj.data
+        if mesh.attributes.get(name) is not None and mesh.uv_layers.get(name) is None:
+            return 'Name belongs to a non-UV attribute. Choose another UV map'
+    return None
+
+
 def set_input(m, name, value):
+    if name == 'UV Map':
+        error = uv_target_error(m.id_data, value)
+        if error:
+            raise ValueError(error)
     if not modifier_compat.write(m,sockets(m)[name],value): return False
     _seam_cache.clear(); _seam_pending.clear()
     return True
@@ -870,13 +886,23 @@ class UVW_OT_add(bpy.types.Operator):
             if obj.type=='MESH':
                 if obj.data.uv_layers.active:
                     target=obj.data.uv_layers.active.name
-                elif obj.data.users==1 and not obj.data.attributes.get(target) and obj.data.is_editable:
+                else:
+                    # Avoid shadowing a non-UV artist attribute on the evaluated mesh.
+                    index = 0
+                    while obj.data.attributes.get(target) is not None:
+                        index += 1
+                        target = f'UVMap.{index:03d}'
+                if not obj.data.uv_layers.active and obj.data.users==1 and obj.data.is_editable:
                     native_uv=obj.data.uv_layers.new(name=target,do_init=False)
                     if native_uv is None: raise RuntimeError('Unable to initialize native UV layer')
                     target=native_uv.name
-                else:
-                    self.report({'INFO'},'Native UV initialization skipped for shared, read-only or conflicting mesh data')
-            if not set_input(m,'UV Map',target): raise RuntimeError('Unable to set UV target')
+                elif not obj.data.uv_layers.active:
+                    self.report({'INFO'},'Native UV initialization skipped for shared or read-only mesh data')
+            # set_input returns False when the socket already has the desired name.
+            set_input(m, 'UV Map', target)
+            actual = get(m, 'UV Map')
+            if actual != target:
+                raise RuntimeError(f'Expected UV target {target!r}, got {actual!r}')
             set_input(m, 'Size', (3.,3.,3.))
             set_input(m, 'Offset', offset)
             set_input(m, 'Rotation', (0.,0.,0.))
@@ -935,6 +961,11 @@ class UVW_OT_bake(bpy.types.Operator):
     def poll(cls,c): return object_mode(c) and bool(get_modifier(c.object))
     def execute(self,c):
         m=get_modifier(c.object)
+        # Native Geometry Nodes fields can bypass set_input.
+        error = uv_target_error(c.object, get(m, 'UV Map'))
+        if error:
+            self.report({'WARNING'}, error)
+            return {'CANCELLED'}
         if checker_preview.find(c.object):
             self.report({'WARNING'},'Turn off Checker Preview before baking UVs'); return {'CANCELLED'}
         if c.object.type=='CURVE':
@@ -1011,8 +1042,9 @@ class UVW_OT_new_uv_set(bpy.types.Operator):
     def draw(self,c): self.layout.prop(self,'uv_name')
     def execute(self,c):
         obj=c.object; name=self.uv_name.strip()
-        if not name:
-            self.report({'ERROR'},'Enter a UV set name'); return {'CANCELLED'}
+        error = uv_target_error(obj, name)
+        if error:
+            self.report({'ERROR'}, error); return {'CANCELLED'}
         if obj.type=='CURVE':
             set_input(get_modifier(obj),'UV Map',name); obj.update_tag(); redraw(); return {'FINISHED'}
         if obj.data.attributes.get(name):
@@ -1045,10 +1077,10 @@ class UVW_OT_init_edit_uv(bpy.types.Operator):
         return bool(object_mode(c) and c.object.type=='MESH' and get_modifier(c.object))
     def execute(self,c):
         obj=c.object; m=get_modifier(obj); name=get(m,'UV Map')
-        if not name or obj.data.attributes.get(name):
+        if uv_target_error(obj, name) or obj.data.attributes.get(name):
             self.report({'WARNING'},'UV name is empty or already exists'); return {'CANCELLED'}
-        if obj.data.users>1:
-            self.report({'ERROR'},'Make mesh data single-user first'); return {'CANCELLED'}
+        if not obj.data.is_editable or obj.data.users>1:
+            self.report({'ERROR'},'Make mesh data editable and single-user first'); return {'CANCELLED'}
         try:
             uv=obj.data.uv_layers.new(name=name,do_init=False)
             if uv is None: raise RuntimeError('Unable to create UV layer')
@@ -1712,9 +1744,12 @@ class UVW_PT_modifier_tools(bpy.types.Panel):
         if not object_mode(c):
             l.label(text='Topology-writing tools require Object Mode',icon='INFO')
         l.prop(m,'show_in_editmode',text='Show Projection in Edit Mode')
-        if c.object.type=='MESH' and not c.object.data.uv_layers.get(get(m,'UV Map')):
+        error = uv_target_error(c.object, get(m, 'UV Map'))
+        if error:
+            l.label(text=error,icon='ERROR')
+        elif c.object.type=='MESH' and not c.object.data.uv_layers.get(get(m,'UV Map')):
             l.operator('object.uvw_init_edit_uv',icon='GROUP_UVS')
-            l.label(text='Native UV layer required for compatibility test',icon='INFO')
+            l.label(text='Create a native UV layer for Edit Mode preview',icon='INFO')
         if c.object.type=='MESH':
             row=l.row(); row.enabled=m.show_in_editmode
             row.prop(m,'show_on_cage',text='Show Projection on Edit Cage')
