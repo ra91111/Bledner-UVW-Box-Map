@@ -1,0 +1,122 @@
+name: Blender runtime tests
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "uvw_box_map/**"
+      - "tests/**"
+      - ".github/workflows/blender-runtime.yml"
+  pull_request:
+    paths:
+      - "uvw_box_map/**"
+      - "tests/**"
+      - ".github/workflows/blender-runtime.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: blender-runtime-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  unit:
+    name: Python algorithm tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install test dependencies and run
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -m venv "$RUNNER_TEMP/uvw-test-venv"
+          "$RUNNER_TEMP/uvw-test-venv/bin/python" -m pip install numpy
+          "$RUNNER_TEMP/uvw-test-venv/bin/python" -m unittest discover -s tests -p 'test_*.py' -v
+
+  runtime:
+    name: Blender ${{ matrix.version }} (Linux)
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - version: "4.5.0"
+            series: "4.5"
+          - version: "5.2.5"
+            series: "5.2"
+          - version: "5.3.0"
+            series: "5.3"
+    env:
+      BLENDER_VERSION: ${{ matrix.version }}
+      BLENDER_SERIES: ${{ matrix.series }}
+      BLENDER_USER_RESOURCES: ${{ runner.temp }}/uvw-blender-user
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Download and verify official Blender
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/blender" "$BLENDER_USER_RESOURCES" ci-logs ci-package
+          cd "$RUNNER_TEMP/blender"
+          archive="blender-$BLENDER_VERSION-linux-x64.tar.xz"
+          base="https://download.blender.org/release/Blender$BLENDER_SERIES"
+          curl --fail --location --retry 3 --silent --show-error --output "$archive" "$base/$archive"
+          curl --fail --location --retry 3 --silent --show-error --output release.sha256 "$base/blender-$BLENDER_VERSION.sha256"
+          # The official digest list can include several platforms. Check only this exact archive.
+          awk -v file="$archive" '$2 == file || $2 == "*" file {print $1 "  " file; found++} END {exit found != 1}' release.sha256 > selected.sha256
+          sha256sum --check selected.sha256
+          tar -xf "$archive"
+          echo "BLENDER=$RUNNER_TEMP/blender/blender-$BLENDER_VERSION-linux-x64/blender" >> "$GITHUB_ENV"
+
+      - name: Validate, build, install and enable extension
+        shell: bash
+        run: |
+          set -euo pipefail
+          "$BLENDER" --version | tee ci-logs/version.log
+          "$BLENDER" --factory-startup --command extension validate "$PWD/uvw_box_map" |& tee ci-logs/validate-directory.log
+          "$BLENDER" --factory-startup --command extension build --source-dir "$PWD/uvw_box_map" --output-dir "$PWD/ci-package" |& tee ci-logs/build.log
+          shopt -s nullglob
+          packages=(ci-package/*.zip)
+          [[ ${#packages[@]} -eq 1 ]]
+          package="$PWD/${packages[0]}"
+          "$BLENDER" --factory-startup --command extension validate "$package" |& tee ci-logs/validate-zip.log
+          "$BLENDER" --factory-startup --command extension install-file -r user_default -e "$package" |& tee ci-logs/install.log
+          "$BLENDER" --background --threads 4 --python-exit-code 1 --python-expr "import bpy; assert any(a.module.endswith('.uvw_box_map') for a in bpy.context.preferences.addons); assert bpy.ops.object.uvw_box_add() == {'FINISHED'}; print('Installed extension smoke passed')" |& tee ci-logs/installed-smoke.log
+
+      - name: Original and expanded runtime smoke tests
+        shell: bash
+        run: |
+          set -uo pipefail
+          status=0
+          for script in tests/blender_compatibility_smoke.py tests/blender_vertex_group_smoke.py tests/blender_multiple_instances_smoke.py tests/blender_extended_audit.py; do
+            "$BLENDER" --background --factory-startup --threads 4 --python-exit-code 1 --python "$script" |& tee "ci-logs/$(basename "$script" .py).log" || status=1
+          done
+          exit "$status"
+
+      # Run independently so a smoke-test failure doesn't hide the known bake regressions.
+      - name: UV target data-integrity regression tests
+        if: ${{ !cancelled() && env.BLENDER != '' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          "$BLENDER" --background --factory-startup --threads 4 --python-exit-code 1 --python tests/blender_uv_target_safety.py |& tee ci-logs/uv-target-safety.log
+
+      - name: Upload test logs and built package
+        if: ${{ always() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: uvw-blender-${{ matrix.version }}
+          path: |
+            ci-logs/
+            ci-package/
+          if-no-files-found: warn
+          retention-days: 14
