@@ -860,6 +860,7 @@ class UVW_OT_add(bpy.types.Operator):
             add_gizmo_inputs(g)
             m=obj.modifiers.new('UVW Box Map','NODES'); m.node_group=g
             m.show_in_editmode=True
+            if obj.type=='MESH': m.show_on_cage=True
             c.view_layer.update()
             initialize_instance(m)
             preview=checker_preview.find(obj)
@@ -1678,6 +1679,9 @@ class UVW_PT_modifier_tools(bpy.types.Panel):
         if not object_mode(c):
             l.label(text='Topology-writing tools require Object Mode',icon='INFO')
         l.prop(m,'show_in_editmode',text='Show Projection in Edit Mode')
+        if c.object.type=='MESH':
+            row=l.row(); row.enabled=m.show_in_editmode
+            row.prop(m,'show_on_cage',text='Show Projection on Edit Cage')
         draw_instance_selector(l,c)
         draw_modifier_inputs(l,m)
         draw_vertex_group_controls(l,c,m)
