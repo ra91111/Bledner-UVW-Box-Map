@@ -2629,11 +2629,15 @@ class UVW_OT_cleanup_normal_sources(bpy.types.Operator):
         users=bpy.data.user_map(subset=set(candidates))
         removed=0
         for source in candidates:
-            # Blender's embedded master collection can be reported as a Scene.
+            # user_map also reports Scene for objects inside nested collections.
             # Count direct collection links too, so another ID reference is
             # never mistaken for a collection link from the same datablock.
             if source.users>len(source.users_collection): continue
-            if any(not (isinstance(user,bpy.types.Collection) or (isinstance(user,bpy.types.Scene) and user.collection.objects.get(source.name)==source)) for user in users.get(source,())): continue
+            if any(not (
+                (isinstance(user, bpy.types.Collection) and user.objects.get(source.name) == source)
+                or (isinstance(user, bpy.types.Scene) and user.objects.get(source.name) == source)
+            ) for user in users.get(source, ())):
+                continue
             data=source.data
             bpy.data.objects.remove(source,do_unlink=True)
             if data is not None and data.users==0 and data.library is None and not data.use_fake_user:

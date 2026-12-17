@@ -1,4 +1,4 @@
-UVW Box Map 1.0.79
+UVW Box Map 1.0.80
 Blender 4.5 and newer
 Install this ZIP from Blender Preferences. See README.md for controls.
 Bake UVs replaces the selected map. Create a separate set to keep the original.

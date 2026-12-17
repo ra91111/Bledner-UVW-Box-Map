@@ -2,7 +2,7 @@
 
 A modifier-based UV projection workflow for Blender, inspired by traditional UVW mapping tools for environment art and hard-surface modeling.
 
-**Version:** 1.0.79 · **Maintainer:** Peter Gatchev · **Target:** Blender 4.5 LTS and newer.
+**Version:** 1.0.80 · **Maintainer:** Peter Gatchev · **Target:** Blender 4.5 LTS and newer.
 
 ## Edit Mode and UV safety
 

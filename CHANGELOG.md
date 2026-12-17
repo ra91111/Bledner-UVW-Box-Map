@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.0.80 - Nested helper cleanup
+
+- Recognize indirect scene membership for generated helpers inside collections. Preserve helpers still referenced by other objects or datablocks.
+- Supersedes 1.0.79, which failed the owner deletion regression in GitHub Actions run 10.
+
 ## 1.0.79 - Bake and export safeguards
 
 - Confirm replacement of existing UV coordinates in the UI and guard shape keys.
