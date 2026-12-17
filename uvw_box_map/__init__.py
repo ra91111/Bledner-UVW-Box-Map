@@ -859,6 +859,7 @@ class UVW_OT_add(bpy.types.Operator):
             if g is None: g=group_create(); created=True
             add_gizmo_inputs(g)
             m=obj.modifiers.new('UVW Box Map','NODES'); m.node_group=g
+            m.show_in_editmode=True
             c.view_layer.update()
             initialize_instance(m)
             preview=checker_preview.find(obj)
@@ -1094,6 +1095,7 @@ def draw_guides():
     if not a or not c.space_data or c.space_data.type!='VIEW_3D' or not c.space_data.overlay.show_overlays: return
     obj=c.object; m=get_modifier(obj)
     if not m or not m.show_viewport or not guides_visible(m) or not obj_visible(c): return
+    if obj.mode=='EDIT' and not m.show_in_editmode: return
     size=tuple(get(m,'Size')); offset=tuple(get(m,'Offset')); rotation=tuple(get(m,'Rotation'))
     mode=int(get(m,'Projection Mode')) if 'Projection Mode' in sockets(m) else 0
     axis=int(get(m,'Plane Axis')) if mode==4 else 0
@@ -1174,6 +1176,7 @@ def seam_context_key(c):
     if not obj or not obj.get(SEAM_OVERLAY,False) or not c.window or not c.space_data or c.space_data.type!='VIEW_3D' or not c.space_data.overlay.show_overlays: return None
     m=get_modifier(obj)
     if not m or not m.show_viewport or not group_valid(m.node_group): return None
+    if obj.mode=='EDIT' and not m.show_in_editmode: return None
     if not obj.visible_get(view_layer=c.view_layer,viewport=c.space_data): return None
     return (c.window.as_pointer(),c.view_layer.as_pointer(),obj.as_pointer(),m.as_pointer(),get(m,'UV Map'),bool(obj.get(SEAM_BOUNDARY,False)))
 
@@ -1673,7 +1676,8 @@ class UVW_PT_modifier_tools(bpy.types.Panel):
         l.enabled=True
         l.operator_context='EXEC_DEFAULT'
         if not object_mode(c):
-            l.label(text='Return to Object Mode to edit mapping',icon='INFO')
+            l.label(text='Topology-writing tools require Object Mode',icon='INFO')
+        l.prop(m,'show_in_editmode',text='Show Projection in Edit Mode')
         draw_instance_selector(l,c)
         draw_modifier_inputs(l,m)
         draw_vertex_group_controls(l,c,m)
